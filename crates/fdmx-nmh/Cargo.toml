@@ -1,0 +1,9 @@
+[package]
+name = "fdmx-nmh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "FDMX native messaging host and browser integration installer"
+
+[dependencies]
+serde_json = { workspace = true }

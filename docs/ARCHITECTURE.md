@@ -1,0 +1,99 @@
+# Architecture
+
+## Components
+
+```
+┌────────────────────────────┐        ┌──────────────────────────┐
+│ React UI (src/)            │◀──────▶│ Tauri shell (src-tauri)  │
+│ Zustand, events, commands  │  IPC   │ commands, tray, events   │
+└────────────────────────────┘        └────────────┬─────────────┘
+                                                   │ calls
+                                      ┌────────────▼─────────────┐
+                                      │ fdmx-core                │
+                                      │ engine · db · media      │
+                                      └────────────┬─────────────┘
+                                                   │ reqwest / SQLite
+                                      ┌────────────▼─────────────┐
+                                      │ Network + filesystem     │
+                                      └──────────────────────────┘
+
+Browser extension ──native messaging──▶ fdmx-nmh ──named pipe──▶ Tauri shell ──▶ engine
+```
+
+### Crates
+
+- **`crates/fdmx-core`** — all real work:
+  - `db.rs`: SQLite schema (WAL), downloads, segments, settings, history, categories, scheduler, browser integrations.
+  - `engine/http.rs`: per-download clients, range probes, header/cookie/auth handling.
+  - `engine/segmented.rs`: range planning, parallel segment transfer with `pwrite`, resume, retry/backoff, single-stream fallback.
+  - `engine/manager.rs`: queue dispatch, concurrency limits, pause/resume/cancel/retry, progress ticker, scheduler loop, notifications, detected media.
+  - `engine/media_dl.rs`: HLS/DASH part download, resume signature, concatenation, optional remux.
+  - `engine/site.rs`: yt-dlp discovery, supported video-page detection, yt-dlp process control, progress/title/file parsing, final real-extension naming.
+  - `engine/ffmpeg.rs`: FFmpeg discovery and explicit convert/merge operations.
+  - `media/hls.rs`, `media/dash.rs`: hand-written playlist/manifest parsing (variants, audio renditions, segment templates/lists, encryption detection).
+  - `speed.rs`: rolling speed meter and token-bucket rate limiter.
+  - `secret.rs`: Windows DPAPI credential encryption.
+- **`crates/fdmx-nmh`** — stdio native-messaging host with 4-byte little-endian framing; also `--register`, `--unregister`, `--print-manifest`.
+- **`src-tauri`** — Tauri commands matching `src/lib/api.ts`, event forwarding, tray, single-instance, autostart, notifications, directory dialog, named-pipe server.
+- **`src`** — React application. `lib/store.ts` holds downloads/progress/settings; `App.tsx` wires the `fdmx://*` event contract.
+- **`extension`** — MV3 extension (service worker on Chromium, background scripts on Firefox).
+
+## Download lifecycle
+
+1. `add_download` validates the URL, resolves filename/directory/category, applies duplicate rules and persists a `queued` row.
+2. The dispatch loop starts tasks up to `simultaneous_downloads`; priority DESC, then queue position.
+3. The engine probes the resource (Range/HEAD), stores `totalBytes`, ETag/Last-Modified and resumability, then plans segments (minimum 128 KiB per segment, capped by `max_connections`).
+4. Each segment writes at an offset into `<file>.fdmxpart`; progress and segments are persisted periodically.
+5. On success the file is verified (optional checksum), renamed into place, and history is written.
+6. On failure the task is retried up to `max_retries`; `NotResumable` falls back to a single stream. Pause/cancel use a cancellation token plus an intent flag.
+
+Progress reaches the UI as `fdmx://progress` batches (500 ms) and `fdmx://changed` events for row-level updates.
+
+## Media pipeline
+
+- **Probe**: fetch and parse playlists/manifests, list variants, detect encryption (`EXT-X-KEY`/`ContentProtection`). Encrypted or DRM-protected streams are reported and refused.
+- **Download**: resolve the chosen variant, download init + segments into a resumable parts directory keyed by a SHA-256 signature of the plan, then concatenate. A partial plan change invalidates the old parts.
+- **Optional FFmpeg**: only when `ffmpeg` is found and `auto_remux` is enabled; failures are surfaced, never hidden.
+- **Video pages**: supported site URLs are promoted to `site` downloads and handled by bundled yt-dlp. `probe_media` inspects the page and returns height/width/format choices, capped at 4K, plus an audio-only option. With FFmpeg, yt-dlp merges video+audio to MP4; without FFmpeg it requests one progressive MP4 (or exact format id). Partial files live in `<filename>.fdmxsite/`, and output is renamed using the real extracted extension and title.
+
+## Event contract
+
+| Event | Payload |
+| --- | --- |
+| `fdmx://progress` | `ProgressBatch { active[], totalSpeed, totalDownloaded, timestamp }` |
+| `fdmx://changed` | full `Download` |
+| `fdmx://removed` | `{ id }` |
+| `fdmx://media` | `DetectedMedia` |
+| `fdmx://media-removed` | `{ url }` |
+| `fdmx://notification` | `{ kind, title, body }` |
+| `fdmx://open-add` | `{ url }` |
+| `fdmx://choose-quality` | `{ url, title, ...request options }` |
+| `fdmx://tray-open` | none |
+
+## Named-pipe protocol
+
+- Path: `\\.\pipe\fdmx-ipc`.
+- One JSON object per line request, one JSON line response, connection then closed.
+- Request `type` values: `ping`, `add_download`, `add_urls`, `add_site`, `add_page`, `get_status`, `probe_media`, `add_media`, `pause`, `resume`, `cancel`, `pause_all`, `resume_all`, `detected_media`, `remove_detected`, `set-takeover`, `open_app`.
+- Responses always include `ok`; failure includes `error`, and `appRunning: false` indicates FDMX is closed.
+- Browser takeover asks for `ping` before cancelling a browser download, so an offline app never loses a download.
+- When **Ask where to save each download** is enabled, `add_download`/`add_site`/`add_media` requests without a `directory` block on a native folder picker. Cancelling falls back to the default folder; the prompt queue is serialized so concurrent browser downloads do not stack dialogs.
+- When **Ask for video quality** is enabled, a single `add_site` request for a supported page without a `format` returns `{ chooseQuality: true, pending: true, title }` and emits `fdmx://choose-quality`; the selected format is sent back as a normal `add_site`/`add_download` request. Batch URLs skip the prompt.
+- Permanent deletion removes the final file and `<filename>.fdmxsite`/part directory first, then deletes the database row; file errors abort the row deletion.
+
+## Storage layout
+
+- App data: `fdmx.db` (SQLite, WAL), settings JSON row, history, scheduler, browser registrations.
+- Credentials: `passwordEnc` / `cookiesEnc` in each download's metadata, prefixed `dpapi:` on Windows.
+- Temporaries: `<filename>.fdmxpart` next to the destination; media parts in `<filename>.fdmxpart.parts/`; yt-dlp working files in `<filename>.fdmxsite/`.
+- Native host manifests: `%LOCALAPPDATA%\FDMX\native`.
+- Default downloads: `%USERPROFILE%\Downloads\FDMX`.
+
+## Security and honesty
+
+- No telemetry, ads or remote accounts.
+- Local-only IPC; native messaging restricted to the pinned extension IDs.
+- Credentials encrypted at rest with DPAPI; secrets are never logged.
+- Encrypted HLS/DASH and DRM are explicitly rejected instead of producing broken files.
+- yt-dlp runs locally with a hidden console; FDMX passes only the requested URL, optional cookies/referer/user-agent, proxy and output directory.
+- UI buttons perform real actions; unavailable capabilities (for example FFmpeg) are reported as unavailable.

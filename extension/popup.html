@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FDMX</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="head">
+      <div class="logo" aria-hidden="true">
+        <svg width="30" height="30" viewBox="0 0 48 48" fill="none">
+          <defs>
+            <linearGradient id="g" x1="6" y1="4" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#7c5cff" />
+              <stop offset="1" stop-color="#22d3ee" />
+            </linearGradient>
+          </defs>
+          <rect width="48" height="48" rx="13" fill="url(#g)" />
+          <path d="M24 11.5v16.2m0 0 6.2-6.2M24 27.7l-6.2-6.2" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M14.5 33.5h19" stroke="#fff" stroke-opacity=".9" stroke-width="3.4" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div class="brand">
+        <strong>FAHIM DOWNLOAD</strong>
+        <span>FDMX · BY FAHIM</span>
+      </div>
+      <span id="status" class="pill off">Checking…</span>
+    </header>
+
+    <main>
+      <label class="field">
+        <span>Download link</span>
+        <input id="url" type="url" spellcheck="false" placeholder="https://example.com/file.zip" />
+      </label>
+      <div class="row">
+        <button id="download" class="btn primary">Download with FDMX</button>
+        <button id="open" class="btn ghost" title="Bring FDMX to the front">Open app</button>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>Media on this page</span>
+          <button id="scan" class="btn tiny">Scan</button>
+        </div>
+        <div id="media" class="media-list">
+          <p class="muted">Scan the page to find HLS, DASH, video and audio streams.</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>Media detection</span>
+          <label class="switch">
+            <input id="detect" type="checkbox" checked />
+            <span></span>
+          </label>
+        </div>
+        <p class="hint">Detected streams are listed in FDMX → Videos. Alt+click a link to send it straight to FDMX.</p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>Take over browser downloads</span>
+          <label class="switch">
+            <input id="takeover" type="checkbox" checked />
+            <span></span>
+          </label>
+        </div>
+        <p class="hint">Every normal website download is sent to FDMX. Turn this off to keep Chrome's downloader.</p>
+      </section>
+    </main>
+
+    <footer>
+      <span>Local &amp; private · no accounts</span>
+      <span id="host-line" class="muted">com.fdmx.host</span>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

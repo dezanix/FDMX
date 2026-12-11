@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+target/
+extension/dist/
+*.tsbuildinfo
+
+# Local artifacts (uploaded as GitHub Release assets instead)
+FDMX.exe
+FDMX-portable.zip
+fdmx-nmh.exe
+/yt-dlp.exe
+/src-tauri/binaries/fdmx-nmh-*
+
+# Environment / secrets
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

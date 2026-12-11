@@ -1,0 +1,411 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --accent: 124 92 255;
+  --accent-soft: 86 74 140;
+  --bg: #06080c;
+  --bg-2: #080b11;
+  --panel: rgba(255, 255, 255, 0.035);
+  --panel-strong: rgba(255, 255, 255, 0.055);
+  --panel-solid: #0d1119;
+  --border: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --text: #e9edf5;
+  --muted: #93a0b4;
+  --subtle: #667085;
+  --shadow: 0 20px 60px -30px rgba(0, 0, 0, 0.85);
+  --input-bg: rgba(255, 255, 255, 0.04);
+}
+
+[data-theme="light"] {
+  --bg: #eef1f7;
+  --bg-2: #e6eaf2;
+  --panel: rgba(255, 255, 255, 0.78);
+  --panel-strong: rgba(255, 255, 255, 0.95);
+  --panel-solid: #ffffff;
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --text: #0f172a;
+  --muted: #5b6779;
+  --subtle: #8a94a6;
+  --shadow: 0 24px 60px -32px rgba(30, 41, 59, 0.35);
+  --input-bg: rgba(255, 255, 255, 0.75);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: "Inter Variable", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+::selection {
+  background: rgb(var(--accent) / 0.35);
+}
+
+.font-display {
+  font-family: "Space Grotesk Variable", "Space Grotesk", "Inter Variable", sans-serif;
+}
+
+.app-bg {
+  background:
+    radial-gradient(1100px 520px at 18% -10%, rgb(var(--accent) / 0.16), transparent 62%),
+    radial-gradient(900px 480px at 100% 0%, rgb(56 189 248 / 0.07), transparent 60%),
+    linear-gradient(180deg, var(--bg-2), var(--bg));
+}
+
+[data-theme="light"] .app-bg {
+  background:
+    radial-gradient(1100px 520px at 18% -10%, rgb(var(--accent) / 0.17), transparent 62%),
+    radial-gradient(900px 480px at 100% 0%, rgb(56 189 248 / 0.12), transparent 60%),
+    linear-gradient(180deg, var(--bg), var(--bg-2));
+}
+
+.titlebar-drag {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.no-drag {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 1.15rem;
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px) saturate(120%);
+}
+
+.panel-strong {
+  background: var(--panel-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: 1.15rem;
+  box-shadow: var(--shadow);
+}
+
+.panel-hover {
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+.panel-hover:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-strong);
+}
+
+.hairline {
+  border-color: var(--border);
+}
+
+.text-muted {
+  color: var(--muted);
+}
+.text-subtle {
+  color: var(--subtle);
+}
+
+.btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-medium transition-all duration-150 select-none;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+.btn:hover {
+  border-color: var(--border-strong);
+  background: var(--panel-strong);
+}
+.btn:active {
+  transform: translateY(0.5px) scale(0.995);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  border: 1px solid rgb(var(--accent) / 0.55);
+  background: linear-gradient(180deg, rgb(var(--accent) / 0.95), rgb(var(--accent) / 0.78));
+  color: white;
+  box-shadow: 0 8px 24px -12px rgb(var(--accent) / 0.85);
+}
+.btn-primary:hover {
+  background: linear-gradient(180deg, rgb(var(--accent)), rgb(var(--accent) / 0.85));
+  border-color: rgb(var(--accent));
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+.btn-ghost:hover {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--border);
+}
+
+.btn-danger {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.08);
+  color: #fda4af;
+}
+.btn-danger:hover {
+  border-color: rgba(244, 63, 94, 0.6);
+  background: rgba(244, 63, 94, 0.14);
+}
+
+.icon-btn {
+  @apply inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors;
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+.icon-btn:hover {
+  color: var(--text);
+  background: var(--panel-strong);
+  border-color: var(--border);
+}
+.icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.input,
+.select,
+.textarea {
+  @apply w-full rounded-xl px-3 py-2 text-[13px] outline-none transition-colors;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.input::placeholder,
+.textarea::placeholder {
+  color: var(--subtle);
+}
+.input:focus,
+.select:focus,
+.textarea:focus {
+  border-color: rgb(var(--accent) / 0.65);
+  box-shadow: 0 0 0 3px rgb(var(--accent) / 0.14);
+}
+.select option {
+  background: var(--panel-solid);
+  color: var(--text);
+}
+
+.label {
+  @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.12em];
+  color: var(--subtle);
+}
+
+.nav-item {
+  @apply relative flex w-full items-center gap-3 rounded-xl px-3 py-[9px] text-[13px] font-medium transition-all;
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+.nav-item:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+.nav-item.active {
+  color: var(--text);
+  background: linear-gradient(90deg, rgb(var(--accent) / 0.18), rgb(var(--accent) / 0.045));
+  border-color: rgb(var(--accent) / 0.24);
+}
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 22%;
+  bottom: 22%;
+  width: 2px;
+  border-radius: 2px;
+  background: rgb(var(--accent));
+  box-shadow: 0 0 10px rgb(var(--accent) / 0.8);
+}
+.nav-item.active .nav-icon {
+  color: rgb(var(--accent));
+}
+
+.chip {
+  @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium;
+  border-color: var(--border);
+  color: var(--muted);
+  background: var(--panel);
+}
+
+.divider {
+  height: 1px;
+  background: var(--border);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.32);
+  background-clip: content-box;
+}
+
+.progress-track {
+  @apply relative overflow-hidden rounded-full;
+  height: 6px;
+  background: rgba(148, 163, 184, 0.14);
+}
+.progress-fill {
+  @apply absolute inset-y-0 left-0 rounded-full;
+  background: linear-gradient(90deg, rgb(var(--accent)), rgb(var(--accent) / 0.75));
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.progress-fill.animated::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.35),
+    transparent
+  );
+  animation: shimmer 1.8s linear infinite;
+  background-size: 200% 100%;
+}
+.progress-fill.success {
+  background: linear-gradient(90deg, #10b981, #34d399);
+}
+.progress-fill.danger {
+  background: linear-gradient(90deg, #f43f5e, #fb7185);
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.08) 25%,
+    rgba(148, 163, 184, 0.16) 37%,
+    rgba(148, 163, 184, 0.08) 63%
+  );
+  background-size: 400% 100%;
+  animation: shimmer 1.6s ease infinite;
+  border-radius: 10px;
+}
+
+.row-hover {
+  transition: background 0.15s ease;
+}
+.row-hover:hover {
+  background: rgba(255, 255, 255, 0.028);
+}
+[data-theme="light"] .row-hover:hover {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.brand-gradient {
+  background: linear-gradient(105deg, #ffffff 0%, #c9c2ff 46%, rgb(var(--accent)) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.accent-text {
+  color: rgb(var(--accent));
+}
+
+.accent-glow {
+  box-shadow: 0 0 0 1px rgb(var(--accent) / 0.25), 0 16px 60px -24px rgb(var(--accent) / 0.65);
+}
+
+.stat-num {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.toast {
+  animation: toast-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.fade-in {
+  animation: fade-in 0.35s ease both;
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.modal-backdrop {
+  background: rgba(2, 4, 8, 0.68);
+  backdrop-filter: blur(8px);
+}
+
+.chart-grid line {
+  stroke: var(--border);
+}
+
+input[type="range"] {
+  accent-color: rgb(var(--accent));
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.tooltip {
+  @apply pointer-events-none absolute z-50 rounded-lg px-2 py-1 text-[11px] font-medium opacity-0 transition-opacity;
+  background: var(--panel-solid);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  white-space: nowrap;
+}
+.group:hover .tooltip {
+  opacity: 1;
+}

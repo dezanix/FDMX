@@ -1,0 +1,1753 @@
+use crate::db::Db;
+use crate::engine::ffmpeg::{self, Ffmpeg};
+use crate::engine::http::{self, RequestContext};
+use crate::engine::media_dl::{self, MediaDownloadContext};
+use crate::engine::progress::LiveProgress;
+use crate::engine::scheduler::{self as sched, Action};
+use crate::engine::segmented::{
+    self, plan_segments, TransferContext, INTENT_CANCEL, INTENT_PAUSE, INTENT_RUN,
+};
+use crate::engine::site::{self, YtDlp};
+use crate::error::{Error, Result};
+use crate::media;
+use crate::models::*;
+use crate::speed::{RateLimiter, SpeedMeter};
+use crate::util;
+use parking_lot::{Mutex, RwLock};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::{broadcast, Notify};
+use tokio_util::sync::CancellationToken;
+
+pub const SPEED_WINDOW: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum EngineEvent {
+    Progress {
+        batch: ProgressBatch,
+    },
+    Changed {
+        download: Download,
+    },
+    Removed {
+        id: String,
+    },
+    Media {
+        media: DetectedMedia,
+    },
+    MediaRemoved {
+        url: String,
+    },
+    Notification {
+        kind: String,
+        title: String,
+        body: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct EngineConfig {
+    pub version: String,
+    pub exe_dir: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct TaskHandle {
+    pub cancel: CancellationToken,
+    pub intent: Arc<AtomicU8>,
+    pub meter: Arc<SpeedMeter>,
+    pub progress: Arc<LiveProgress>,
+    pub segments: Arc<Mutex<Vec<Segment>>>,
+    pub local: Arc<RateLimiter>,
+    pub resumed_from: u64,
+}
+
+struct Inner {
+    tasks: HashMap<String, TaskHandle>,
+    scheduler_state: HashMap<String, bool>,
+    speed_history: VecDeque<(i64, f64)>,
+}
+
+pub struct Engine {
+    pub db: Arc<Db>,
+    settings: RwLock<Settings>,
+    client: RwLock<reqwest::Client>,
+    pub events: broadcast::Sender<EngineEvent>,
+    global: Arc<RateLimiter>,
+    inner: Mutex<Inner>,
+    detected: Mutex<HashMap<String, DetectedMedia>>,
+    cfg: EngineConfig,
+    ffmpeg_cache: Mutex<Option<Option<Ffmpeg>>>,
+    ytdlp_cache: Mutex<Option<Option<YtDlp>>>,
+    started: AtomicBool,
+    notify: Notify,
+}
+
+impl Engine {
+    pub fn new(db: Arc<Db>, cfg: EngineConfig) -> Result<Arc<Self>> {
+        let mut settings: Settings = db
+            .get_settings()?
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        settings.clamp();
+        let client = http::build_client(&settings.proxy, settings.connection_timeout_secs)?;
+        let (events, _) = broadcast::channel(512);
+        Ok(Arc::new(Self {
+            db,
+            settings: RwLock::new(settings.clone()),
+            client: RwLock::new(client),
+            events,
+            global: Arc::new(RateLimiter::new(settings.global_speed_limit)),
+            inner: Mutex::new(Inner {
+                tasks: HashMap::new(),
+                scheduler_state: HashMap::new(),
+                speed_history: VecDeque::new(),
+            }),
+            detected: Mutex::new(HashMap::new()),
+            cfg,
+            ffmpeg_cache: Mutex::new(None),
+            ytdlp_cache: Mutex::new(None),
+            started: AtomicBool::new(false),
+            notify: Notify::new(),
+        }))
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.settings.read().clone()
+    }
+
+    pub fn client(&self) -> reqwest::Client {
+        self.client.read().clone()
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn version(&self) -> String {
+        self.cfg.version.clone()
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        if self.started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let resume = self.settings.read().resume_on_start;
+        match self.db.mark_interrupted(resume) {
+            Ok(list) => {
+                for dl in list {
+                    self.emit_changed(&dl);
+                }
+            }
+            Err(e) => tracing::warn!("failed to recover interrupted downloads: {e}"),
+        }
+        if let Err(e) =
+            crate::util::ensure_dir(std::path::Path::new(&self.settings.read().download_dir))
+        {
+            tracing::warn!("could not create default download directory: {e}");
+        }
+        let engine = self.clone();
+        tokio::spawn(async move { ticker_loop(engine).await });
+        let engine = self.clone();
+        tokio::spawn(async move { dispatch_loop(engine).await });
+        let engine = self.clone();
+        tokio::spawn(async move { scheduler_loop(engine).await });
+        self.notify.notify_waiters();
+    }
+
+    pub fn apply_settings(&self, mut settings: Settings) -> Result<Settings> {
+        settings.clamp();
+        let client = http::build_client(&settings.proxy, settings.connection_timeout_secs)?;
+        self.db
+            .set_settings(&serde_json::to_string(&settings).unwrap_or_default())?;
+        self.global.set_rate(settings.global_speed_limit);
+        *self.client.write() = client;
+        *self.settings.write() = settings.clone();
+        self.notify.notify_waiters();
+        Ok(settings)
+    }
+
+    pub fn add_download(&self, req: AddDownloadRequest) -> Result<Download> {
+        let settings = self.settings();
+        let mut url = req.url.trim().to_string();
+        if url.is_empty() {
+            return Err(Error::Message("a URL is required".into()));
+        }
+        if !url.contains("://") {
+            url = format!("https://{url}");
+        }
+        let parsed = url::Url::parse(&url).map_err(|_| Error::InvalidUrl(url.clone()))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(Error::InvalidUrl(url.clone()));
+        }
+        let custom_filename = req
+            .filename
+            .as_deref()
+            .map(|f| !f.trim().is_empty())
+            .unwrap_or(false);
+        let requested_kind = req.kind.as_deref().unwrap_or("");
+        let mut kind = DownloadKind::parse(requested_kind);
+        let site_audio = req.audio_only.unwrap_or(false);
+        if matches!(kind, DownloadKind::Http)
+            && requested_kind.is_empty()
+            && site::is_supported_page(&url)
+        {
+            kind = DownloadKind::Site;
+        }
+        if matches!(kind, DownloadKind::Http) && !req.allow_duplicate.unwrap_or(false) {
+            if self.db.find_active_by_url(&url)?.is_some() {
+                return Err(Error::Duplicate);
+            }
+        }
+
+        let mut filename = if custom_filename {
+            util::sanitize_filename(req.filename.as_deref().unwrap())
+        } else if matches!(
+            kind,
+            DownloadKind::Hls | DownloadKind::Dash | DownloadKind::Site
+        ) {
+            let title = req
+                .title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| util::filename_from_url(&url));
+            let stem = Path::new(&title)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("video");
+            let ext = if matches!(kind, DownloadKind::Site) && site_audio {
+                "m4a"
+            } else {
+                "mp4"
+            };
+            format!("{}.{}", util::sanitize_filename(stem), ext)
+        } else {
+            util::filename_from_url(&url)
+        };
+        if Path::new(&filename).extension().is_none() {
+            filename = format!("{filename}.bin");
+        }
+
+        let directory = req
+            .directory
+            .clone()
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or_else(|| settings.download_dir.clone());
+        let dir_path = PathBuf::from(&directory);
+        if !dir_path.is_absolute() {
+            return Err(Error::Message(
+                "download directory must be an absolute path".into(),
+            ));
+        }
+        util::ensure_dir(&dir_path)?;
+
+        let extension = util::extension_of(&filename);
+        let category = if let Some(c) = req.category.filter(|c| !c.trim().is_empty()) {
+            c
+        } else if settings.auto_categorize {
+            util::categorize(&extension, &self.custom_category_extensions())
+        } else {
+            "Other".to_string()
+        };
+
+        let final_path = util::unique_path(&dir_path, &filename);
+        let temp_path = PathBuf::from(format!("{}.fdmxpart", final_path.display()));
+
+        let cookies_enc = req.cookies.as_deref().map(crate::secret::protect);
+        let password_enc = req.password.as_deref().map(crate::secret::protect);
+        let headers_json = req.headers.clone().map(|h| {
+            serde_json::to_value(h.into_iter().collect::<Vec<_>>())
+                .unwrap_or(serde_json::Value::Null)
+        });
+
+        let meta = serde_json::json!({
+            "customFilename": custom_filename,
+            "headers": headers_json,
+            "cookiesEnc": cookies_enc,
+            "username": req.username,
+            "passwordEnc": password_enc,
+            "userAgent": req.user_agent,
+            "referer": req.referer.clone().or_else(|| req.headers.as_ref().and_then(|h| {
+                h.iter().find(|(k, _)| k.eq_ignore_ascii_case("referer")).map(|(_, v)| v.clone())
+            })),
+            "mediaUrl": if matches!(kind, DownloadKind::Hls | DownloadKind::Dash) { Some(url.clone()) } else { None },
+            "variantId": req.variant_id,
+            "title": req.title,
+            "sourcePage": req.source_page.clone().or(req.referer.clone()),
+            "siteFormat": req.format,
+            "siteAudioOnly": site_audio,
+        });
+
+        let now = util::now_rfc3339();
+        let dl = Download {
+            id: uuid::Uuid::new_v4().to_string(),
+            url,
+            final_url: None,
+            filename,
+            directory,
+            file_path: Some(final_path.to_string_lossy().to_string()),
+            temp_path: Some(temp_path.to_string_lossy().to_string()),
+            category,
+            kind,
+            status: if req.start_now == Some(false) {
+                DownloadStatus::Paused
+            } else {
+                DownloadStatus::Queued
+            },
+            total_bytes: 0,
+            downloaded_bytes: 0,
+            resumable: false,
+            connections: req
+                .connections
+                .unwrap_or(settings.max_connections)
+                .clamp(1, 32),
+            active_connections: 0,
+            priority: req.priority.unwrap_or(settings.default_priority),
+            speed_limit: req.speed_limit.filter(|v| *v > 0),
+            max_connections: req.connections.map(|c| c.clamp(1, 32)),
+            mime_type: None,
+            etag: None,
+            last_modified: None,
+            checksum_algorithm: req.checksum.as_ref().map(|c| c.algorithm.clone()),
+            checksum_expected: req.checksum.as_ref().map(|c| c.expected.clone()),
+            checksum_actual: None,
+            error: None,
+            retry_count: 0,
+            created_at: now.clone(),
+            started_at: None,
+            completed_at: None,
+            updated_at: now,
+            peak_speed: 0,
+            meta: Some(meta),
+        };
+        self.db.save_download(&dl)?;
+        if dl.status == DownloadStatus::Queued {
+            self.db.enqueue(&dl.id)?;
+        }
+        self.db.log_event(Some(&dl.id), "added", Some(&dl.url))?;
+        self.emit_changed(&dl);
+        self.notify.notify_waiters();
+        Ok(dl)
+    }
+
+    pub(crate) fn custom_category_extensions(&self) -> Vec<(String, Vec<String>)> {
+        self.db
+            .list_categories()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|c| !c.builtin)
+            .map(|c| (c.name, c.extensions))
+            .collect()
+    }
+
+    pub fn add_media_download(
+        &self,
+        url: String,
+        variant_id: String,
+        kind: String,
+        title: Option<String>,
+        page_url: Option<String>,
+        directory: Option<String>,
+        headers: Option<HashMap<String, String>>,
+        cookies: Option<String>,
+        referer: Option<String>,
+        user_agent: Option<String>,
+    ) -> Result<Download> {
+        let req = AddDownloadRequest {
+            url: url.clone(),
+            directory,
+            kind: Some(kind),
+            title: title.clone(),
+            referer: referer.clone(),
+            headers,
+            cookies,
+            variant_id: Some(variant_id),
+            source_page: page_url,
+            user_agent,
+            allow_duplicate: Some(true),
+            ..Default::default()
+        };
+        self.add_download(req)
+    }
+
+    pub fn pause(&self, id: &str) -> Result<()> {
+        let handle = { self.inner.lock().tasks.get(id).cloned() };
+        if let Some(h) = handle {
+            h.intent.store(INTENT_PAUSE, Ordering::SeqCst);
+            h.cancel.cancel();
+            return Ok(());
+        }
+        let Some(mut dl) = self.db.get_download(id)? else {
+            return Err(Error::NotFound);
+        };
+        if dl.status.is_active() {
+            dl.status = DownloadStatus::Paused;
+            dl.active_connections = 0;
+            dl.updated_at = util::now_rfc3339();
+            self.db.save_download(&dl)?;
+            self.db.log_event(Some(id), "paused", None)?;
+            self.emit_changed(&dl);
+        }
+        Ok(())
+    }
+
+    pub fn pause_all(&self) -> Result<()> {
+        for dl in self.db.list_downloads(Some("active"), None)? {
+            self.pause(&dl.id)?;
+        }
+        Ok(())
+    }
+
+    pub fn resume(&self, id: &str) -> Result<()> {
+        if self.inner.lock().tasks.contains_key(id) {
+            return Ok(());
+        }
+        let Some(mut dl) = self.db.get_download(id)? else {
+            return Err(Error::NotFound);
+        };
+        if !matches!(
+            dl.status,
+            DownloadStatus::Paused | DownloadStatus::Failed | DownloadStatus::Cancelled
+        ) {
+            return Ok(());
+        }
+        dl.status = DownloadStatus::Queued;
+        dl.error = None;
+        dl.active_connections = 0;
+        dl.updated_at = util::now_rfc3339();
+        self.db.save_download(&dl)?;
+        self.db.enqueue(&dl.id)?;
+        self.db.log_event(Some(id), "resumed", None)?;
+        self.emit_changed(&dl);
+        self.notify.notify_waiters();
+        Ok(())
+    }
+
+    pub fn resume_all(&self) -> Result<()> {
+        for dl in self.db.list_downloads(Some("active"), None)? {
+            if matches!(dl.status, DownloadStatus::Paused | DownloadStatus::Failed) {
+                self.resume(&dl.id)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn cancel(&self, id: &str) -> Result<()> {
+        let handle = { self.inner.lock().tasks.get(id).cloned() };
+        if let Some(h) = handle {
+            h.intent.store(INTENT_CANCEL, Ordering::SeqCst);
+            h.cancel.cancel();
+            return Ok(());
+        }
+        let Some(dl) = self.db.get_download(id)? else {
+            return Err(Error::NotFound);
+        };
+        self.db.delete_segments(id)?;
+        self.db.dequeue(id)?;
+        let _ = remove_temp_files(&dl);
+        let mut dl = dl;
+        dl.status = DownloadStatus::Cancelled;
+        dl.downloaded_bytes = 0;
+        dl.active_connections = 0;
+        dl.error = None;
+        dl.updated_at = util::now_rfc3339();
+        self.db.save_download(&dl)?;
+        self.db.log_event(Some(id), "cancelled", None)?;
+        self.emit_changed(&dl);
+        Ok(())
+    }
+
+    pub async fn remove(&self, id: &str, delete_file: bool) -> Result<()> {
+        self.cancel(id)?;
+        for _ in 0..40 {
+            if !self.inner.lock().tasks.contains_key(id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let dl = self.db.get_download(id)?;
+        if delete_file {
+            if let Some(dl) = &dl {
+                if let Some(path) = &dl.file_path {
+                    let path = Path::new(path);
+                    if path.exists() {
+                        if path.is_dir() {
+                            std::fs::remove_dir_all(path).map_err(|e| {
+                                Error::Message(format!("could not delete {}: {e}", path.display()))
+                            })?;
+                        } else {
+                            std::fs::remove_file(path).map_err(|e| {
+                                Error::Message(format!("could not delete {}: {e}", path.display()))
+                            })?;
+                        }
+                    }
+                }
+                remove_temp_files(dl)?;
+            }
+        }
+        self.db.delete_download(id)?;
+        self.db.log_event(Some(id), "removed", None)?;
+        let _ = self
+            .events
+            .send(EngineEvent::Removed { id: id.to_string() });
+        Ok(())
+    }
+
+    pub fn rename(&self, id: &str, new_name: &str) -> Result<Download> {
+        let mut dl = self.db.get_download(id)?.ok_or(Error::NotFound)?;
+        if dl.status != DownloadStatus::Completed {
+            return Err(Error::Message(
+                "only completed downloads can be renamed".into(),
+            ));
+        }
+        let Some(file_path) = &dl.file_path else {
+            return Err(Error::Message("this download has no file to rename".into()));
+        };
+        let old_path = PathBuf::from(file_path);
+        if !old_path.exists() {
+            return Err(Error::Message(format!(
+                "file does not exist: {}",
+                old_path.display()
+            )));
+        }
+
+        let requested = new_name.trim();
+        if requested.is_empty() {
+            return Err(Error::Message("file name cannot be empty".into()));
+        }
+        let mut name = util::sanitize_filename(requested);
+        let is_dir = old_path.is_dir();
+        if !is_dir && Path::new(&name).extension().is_none() {
+            if let Some(ext) = old_path.extension().and_then(|e| e.to_str()) {
+                if !ext.is_empty() {
+                    name = format!("{name}.{ext}");
+                }
+            }
+        }
+
+        let parent = old_path
+            .parent()
+            .ok_or_else(|| Error::Message("download has no parent folder".into()))?;
+        let target = parent.join(&name);
+        if target != old_path {
+            if target.exists() {
+                return Err(Error::Message(format!(
+                    "a file named “{name}” already exists in this folder"
+                )));
+            }
+            std::fs::rename(&old_path, &target).map_err(|e| {
+                Error::Message(format!(
+                    "could not rename {} to {}: {e}",
+                    old_path.display(),
+                    target.display()
+                ))
+            })?;
+        }
+
+        dl.filename = name;
+        dl.file_path = Some(target.display().to_string());
+        dl.updated_at = util::now_rfc3339();
+        self.db.save_download(&dl)?;
+        self.db.log_event(Some(id), "renamed", Some(&dl.filename))?;
+        self.emit_changed(&dl);
+        Ok(dl)
+    }
+
+    pub fn retry(&self, id: &str) -> Result<()> {
+        let Some(mut dl) = self.db.get_download(id)? else {
+            return Err(Error::NotFound);
+        };
+        if dl.status == DownloadStatus::Downloading {
+            return Ok(());
+        }
+        dl.status = DownloadStatus::Queued;
+        dl.error = None;
+        dl.retry_count = 0;
+        dl.updated_at = util::now_rfc3339();
+        self.db.save_download(&dl)?;
+        self.db.enqueue(id)?;
+        self.emit_changed(&dl);
+        self.notify.notify_waiters();
+        Ok(())
+    }
+
+    pub fn set_priority(&self, id: &str, priority: i32) -> Result<()> {
+        self.db.set_priority(id, priority)?;
+        if let Some(dl) = self.db.get_download(id)? {
+            self.emit_changed(&dl);
+        }
+        Ok(())
+    }
+
+    pub fn set_speed_limit(&self, id: &str, limit: Option<u64>) -> Result<()> {
+        let normalized = limit.filter(|v| *v > 0);
+        self.db.set_speed_limit(id, normalized)?;
+        if let Some(handle) = { self.inner.lock().tasks.get(id).cloned() } {
+            handle.local.set_rate(normalized.unwrap_or(0));
+        }
+        if let Some(dl) = self.db.get_download(id)? {
+            self.emit_changed(&dl);
+        }
+        Ok(())
+    }
+
+    pub fn recheck(&self, id: &str) -> Result<(String, Option<bool>)> {
+        let dl = self.db.get_download(id)?.ok_or(Error::NotFound)?;
+        let path = dl
+            .file_path
+            .clone()
+            .ok_or_else(|| Error::Message("file is not ready".into()))?;
+        let algo = dl
+            .checksum_algorithm
+            .clone()
+            .unwrap_or_else(|| "sha256".into());
+        let actual = http::hash_file(Path::new(&path), &algo)?;
+        let mut updated = dl.clone();
+        updated.checksum_actual = Some(actual.clone());
+        let matches = updated
+            .checksum_expected
+            .as_ref()
+            .map(|expected| expected.eq_ignore_ascii_case(&actual));
+        self.db.save_download(&updated)?;
+        self.db
+            .log_event(Some(id), "integrity-check", Some(&actual))?;
+        self.emit_changed(&updated);
+        Ok((actual, matches))
+    }
+
+    pub fn recheck_expected(&self, id: &str) -> Result<String> {
+        self.recheck(id).map(|(actual, _)| actual)
+    }
+
+    pub fn info(&self) -> Result<SystemInfo> {
+        let (completed, active, failed, total_files, total_bytes) = self.db.counts()?;
+        let settings = self.settings();
+        let free = util::free_space(Path::new(&settings.download_dir));
+        let ff = self.ffmpeg();
+        Ok(SystemInfo {
+            version: self.cfg.version.clone(),
+            download_dir: settings.download_dir.clone(),
+            free_space: free,
+            total_downloaded: total_bytes,
+            completed_count: completed,
+            active_count: active,
+            failed_count: failed,
+            total_files,
+            ffmpeg_available: ff.is_some(),
+            ffmpeg_path: ff.map(|f| f.path.to_string_lossy().to_string()),
+            platform: std::env::consts::OS.to_string(),
+        })
+    }
+
+    pub fn ffmpeg(&self) -> Option<Ffmpeg> {
+        let mut cache = self.ffmpeg_cache.lock();
+        if cache.is_none() {
+            let mut dirs = Vec::new();
+            if let Some(dir) = &self.cfg.exe_dir {
+                dirs.push(dir.clone());
+                dirs.push(dir.join("ffmpeg"));
+                dirs.push(dir.join("resources"));
+            }
+            *cache = Some(ffmpeg::find(&dirs));
+        }
+        cache.clone().flatten()
+    }
+
+    pub fn ytdlp(&self) -> Option<YtDlp> {
+        let mut cache = self.ytdlp_cache.lock();
+        if cache.is_none() {
+            let mut dirs = Vec::new();
+            if let Some(dir) = &self.cfg.exe_dir {
+                dirs.push(dir.clone());
+                dirs.push(dir.join("resources"));
+                dirs.push(dir.join("binaries"));
+            }
+            *cache = Some(site::find(&dirs));
+        }
+        cache.clone().flatten()
+    }
+
+    pub fn add_detected(&self, mut media: DetectedMedia) {
+        if media.id.trim().is_empty() {
+            use sha2::Digest;
+            let mut h = sha2::Sha256::new();
+            h.update(media.url.as_bytes());
+            media.id = format!("{:x}", h.finalize())[..16].to_string();
+        }
+        let mut map = self.detected.lock();
+        map.insert(media.url.clone(), media.clone());
+        while map.len() > 300 {
+            if let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, m)| m.detected_at.clone())
+                .map(|(k, _)| k.clone())
+            {
+                map.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        drop(map);
+        let _ = self.events.send(EngineEvent::Media { media });
+    }
+
+    pub fn detected_media(&self) -> Vec<DetectedMedia> {
+        let mut items: Vec<DetectedMedia> = self.detected.lock().values().cloned().collect();
+        items.sort_by(|a, b| b.detected_at.cmp(&a.detected_at));
+        items
+    }
+
+    pub fn remove_detected(&self, url: &str) {
+        self.detected.lock().remove(url);
+        let _ = self.events.send(EngineEvent::MediaRemoved {
+            url: url.to_string(),
+        });
+    }
+
+    pub fn clear_detected(&self) {
+        let urls: Vec<String> = self.detected.lock().keys().cloned().collect();
+        self.detected.lock().clear();
+        for url in urls {
+            let _ = self.events.send(EngineEvent::MediaRemoved { url });
+        }
+    }
+
+    pub async fn probe_media(
+        &self,
+        url: &str,
+        title: Option<String>,
+        page: Option<String>,
+        ctx: RequestContext,
+    ) -> Result<MediaProbe> {
+        let settings = self.settings();
+        if site::is_supported_page(url) {
+            let tool = self
+                .ytdlp()
+                .ok_or_else(|| Error::Message("yt-dlp is not available".into()))?;
+            return site::probe(&tool, url, &settings, &ctx, self.ffmpeg().is_some()).await;
+        }
+        let client = self.client();
+        media::probe(&client, url, &ctx, &settings.user_agent, title, page).await
+    }
+
+    pub async fn convert_file(
+        &self,
+        input: &str,
+        output: &str,
+        format: &str,
+        kind: &str,
+        bitrate: Option<u32>,
+        quality: Option<u8>,
+    ) -> Result<String> {
+        let ff = self
+            .ffmpeg()
+            .ok_or_else(|| Error::Message("FFmpeg is not available".into()))?;
+        let input = PathBuf::from(input);
+        let output = PathBuf::from(output);
+        if let Some(parent) = output.parent() {
+            util::ensure_dir(parent)?;
+        }
+        match kind {
+            "extract-audio" => {
+                ffmpeg::extract_audio(&ff.path, &input, &output, format, bitrate.unwrap_or(192))
+                    .await?
+            }
+            "convert" => {
+                ffmpeg::convert_video(&ff.path, &input, &output, format, quality.unwrap_or(60))
+                    .await?
+            }
+            "remux" => ffmpeg::remux_mp4(&ff.path, &input, &output).await?,
+            other => return Err(Error::Message(format!("unknown media action '{other}'"))),
+        }
+        Ok(output.to_string_lossy().to_string())
+    }
+
+    pub async fn merge_media(&self, video: &str, audio: &str, output: &str) -> Result<String> {
+        let ff = self
+            .ffmpeg()
+            .ok_or_else(|| Error::Message("FFmpeg is not available".into()))?;
+        let output = PathBuf::from(output);
+        if let Some(parent) = output.parent() {
+            util::ensure_dir(parent)?;
+        }
+        ffmpeg::merge(Path::new(video), Path::new(audio), &output, &ff.path).await?;
+        Ok(output.to_string_lossy().to_string())
+    }
+
+    fn emit_changed(&self, dl: &Download) {
+        let _ = self.events.send(EngineEvent::Changed {
+            download: dl.clone(),
+        });
+    }
+
+    fn flush_progress(&self) {
+        let entries: Vec<(String, TaskHandle)> = {
+            let inner = self.inner.lock();
+            inner
+                .tasks
+                .iter()
+                .map(|(id, h)| (id.clone(), h.clone()))
+                .collect()
+        };
+        for (id, handle) in entries {
+            let downloaded = handle.progress.downloaded.load(Ordering::Relaxed);
+            let total = handle.progress.total.load(Ordering::Relaxed);
+            let active = handle.progress.active_connections.load(Ordering::Relaxed);
+            let peak = handle.meter.peak().min(u64::MAX as f64) as u64;
+            let _ = self
+                .db
+                .update_progress(&id, downloaded, total, active, peak);
+            if let Ok(segments) = {
+                let guard = handle.segments.lock();
+                Ok::<Vec<Segment>, ()>(guard.clone())
+            } {
+                for seg in segments {
+                    let _ = self.db.save_segment(&seg);
+                }
+            }
+        }
+    }
+
+    async fn scheduler_tick(self: &Arc<Self>) {
+        let Ok(tasks) = self.db.list_scheduler() else {
+            return;
+        };
+        let now = chrono::Local::now();
+        let mut updates: Vec<SchedulerTask> = Vec::new();
+        for mut task in tasks {
+            if !task.enabled {
+                continue;
+            }
+            let previous = self.inner.lock().scheduler_state.get(&task.id).copied();
+            let tick = sched::evaluate(&task, now, previous);
+            if let Some(inside) = tick.inside_window {
+                let changed = previous != Some(inside);
+                self.inner
+                    .lock()
+                    .scheduler_state
+                    .insert(task.id.clone(), inside);
+                if changed {
+                    task.last_run = Some(now.to_rfc3339());
+                }
+            }
+            if tick.next_run.is_some() && tick.next_run != task.next_run {
+                task.next_run = tick.next_run.clone();
+            }
+            for action in &tick.actions {
+                match action {
+                    Action::StartAll(ids) => {
+                        if ids.is_empty() {
+                            let _ = self.resume_all();
+                        } else {
+                            for id in ids {
+                                let _ = self.resume(id.as_str());
+                            }
+                        }
+                        if self.settings.read().notifications.on_scheduled {
+                            self.send_notification(
+                                "scheduled",
+                                "FDMX schedule".into(),
+                                format!("{}: downloads started.", task.name),
+                            );
+                        }
+                        task.last_run = Some(now.to_rfc3339());
+                    }
+                    Action::PauseAll => {
+                        let _ = self.pause_all();
+                        task.last_run = Some(now.to_rfc3339());
+                    }
+                    Action::SetSpeedLimit(limit) => {
+                        self.global.set_rate(*limit);
+                        task.last_run = Some(now.to_rfc3339());
+                    }
+                }
+            }
+            if tick.next_run.is_some() || !tick.actions.is_empty() || task.last_run.is_some() {
+                updates.push(task);
+            }
+        }
+        for task in updates {
+            let _ = self.db.upsert_scheduler(&task);
+        }
+    }
+
+    pub fn send_notification(&self, kind: &str, title: String, body: String) {
+        let _ = self.events.send(EngineEvent::Notification {
+            kind: kind.to_string(),
+            title,
+            body,
+        });
+    }
+
+    pub fn emit_media_list_changed(&self) {
+        for media in self.detected_media() {
+            let _ = self.events.send(EngineEvent::Media { media });
+        }
+    }
+}
+
+fn remove_temp_files(dl: &Download) -> Result<()> {
+    if let Some(temp) = &dl.temp_path {
+        let path = Path::new(temp);
+        if path.exists() {
+            if path.is_dir() {
+                std::fs::remove_dir_all(path).map_err(|e| {
+                    Error::Message(format!("could not delete {}: {e}", path.display()))
+                })?;
+            } else {
+                std::fs::remove_file(path).map_err(|e| {
+                    Error::Message(format!("could not delete {}: {e}", path.display()))
+                })?;
+            }
+        }
+        let parts = format!("{temp}.parts");
+        let parts = Path::new(&parts);
+        if parts.exists() {
+            std::fs::remove_dir_all(parts).map_err(|e| {
+                Error::Message(format!("could not delete {}: {e}", parts.display()))
+            })?;
+        }
+    }
+    Ok(())
+}
+
+async fn ticker_loop(engine: Arc<Engine>) {
+    let mut ticks: u64 = 0;
+    loop {
+        tokio::time::sleep(SPEED_WINDOW).await;
+        ticks += 1;
+        let now = Instant::now();
+        let mut active: Vec<ActiveProgress> = Vec::new();
+        {
+            let inner = engine.inner.lock();
+            for (id, handle) in inner.tasks.iter() {
+                if handle.cancel.is_cancelled() {
+                    continue;
+                }
+                let downloaded = handle.progress.downloaded.load(Ordering::Relaxed);
+                let total = handle.progress.total.load(Ordering::Relaxed);
+                let speed = handle.meter.observe(downloaded, now);
+                let average = handle
+                    .meter
+                    .average(downloaded.saturating_sub(handle.resumed_from));
+                let peak = handle.meter.peak();
+                let connections = handle.progress.active_connections.load(Ordering::Relaxed);
+                let eta = if speed > 1024.0 && total > downloaded {
+                    Some(((total - downloaded) as f64 / speed) as u64)
+                } else {
+                    None
+                };
+                active.push(ActiveProgress {
+                    id: id.clone(),
+                    downloaded,
+                    total,
+                    speed,
+                    average,
+                    peak,
+                    connections,
+                    eta,
+                    segments_done: handle.progress.segments_done.load(Ordering::Relaxed),
+                    segments_total: handle.progress.segments_total.load(Ordering::Relaxed),
+                });
+            }
+        }
+        let total_speed: f64 = active.iter().map(|a| a.speed).sum();
+        let total_downloaded: u64 = active.iter().map(|a| a.downloaded).sum();
+        let ts = chrono::Local::now().timestamp_millis();
+        {
+            let mut inner = engine.inner.lock();
+            inner.speed_history.push_back((ts, total_speed));
+            while inner.speed_history.len() > 240 {
+                inner.speed_history.pop_front();
+            }
+        }
+        if !active.is_empty() || total_speed > 0.0 {
+            let _ = engine.events.send(EngineEvent::Progress {
+                batch: ProgressBatch {
+                    active,
+                    total_speed,
+                    total_downloaded,
+                    timestamp: ts,
+                },
+            });
+        }
+        if ticks % 4 == 0 {
+            engine.flush_progress();
+        }
+    }
+}
+
+async fn dispatch_loop(engine: Arc<Engine>) {
+    loop {
+        tokio::select! {
+            _ = engine.notify.notified() => {}
+            _ = tokio::time::sleep(Duration::from_millis(900)) => {}
+        }
+        if let Err(e) = dispatch(&engine) {
+            tracing::warn!("dispatch error: {e}");
+        }
+    }
+}
+
+async fn scheduler_loop(engine: Arc<Engine>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        engine.scheduler_tick().await;
+    }
+}
+
+fn dispatch(engine: &Arc<Engine>) -> Result<()> {
+    let limit = engine.settings.read().simultaneous_downloads.max(1) as usize;
+    loop {
+        let running = engine.inner.lock().tasks.len();
+        if running >= limit {
+            break;
+        }
+        let next = engine.db.next_queued(1)?;
+        let Some(dl) = next.into_iter().next() else {
+            break;
+        };
+        if engine.inner.lock().tasks.contains_key(&dl.id) {
+            break;
+        }
+        start_task(engine, dl);
+    }
+    Ok(())
+}
+
+fn start_task(engine: &Arc<Engine>, mut dl: Download) {
+    let settings = engine.settings();
+    let local_rate = dl.speed_limit.unwrap_or(settings.per_download_limit);
+    let local = Arc::new(RateLimiter::new(local_rate));
+    let resumed_from = dl.downloaded_bytes;
+    let progress = Arc::new(LiveProgress::new(dl.total_bytes));
+    progress.downloaded.store(resumed_from, Ordering::Relaxed);
+    let meter = Arc::new(SpeedMeter::new());
+    meter.reset(resumed_from);
+    let segments = Arc::new(Mutex::new(Vec::new()));
+    let handle = TaskHandle {
+        cancel: CancellationToken::new(),
+        intent: Arc::new(AtomicU8::new(INTENT_RUN)),
+        meter,
+        progress,
+        segments,
+        local,
+        resumed_from,
+    };
+    engine
+        .inner
+        .lock()
+        .tasks
+        .insert(dl.id.clone(), handle.clone());
+
+    let was_new = dl.started_at.is_none();
+    dl.status = DownloadStatus::Downloading;
+    dl.active_connections = 0;
+    dl.updated_at = util::now_rfc3339();
+    if was_new {
+        dl.started_at = Some(dl.updated_at.clone());
+    }
+    if let Err(e) = engine.db.save_download(&dl) {
+        tracing::warn!("failed to persist download start: {e}");
+    }
+    let _ = engine.db.log_event(Some(&dl.id), "started", None);
+    engine.emit_changed(&dl);
+    if was_new && settings.notifications.enabled && settings.notifications.on_started {
+        engine.send_notification("started", "Download started".into(), dl.filename.clone());
+    }
+
+    let engine_clone = engine.clone();
+    let handle_clone = handle.clone();
+    tokio::spawn(async move {
+        let mut dl = dl;
+        let result = execute(&engine_clone, &mut dl, &handle_clone).await;
+        finalize(&engine_clone, dl, handle_clone, result);
+        engine_clone.notify.notify_waiters();
+    });
+}
+
+async fn execute(engine: &Arc<Engine>, dl: &mut Download, handle: &TaskHandle) -> Result<()> {
+    let settings = engine.settings();
+    let client = engine.client();
+    let ctx = RequestContext::from_download(dl, &settings.user_agent);
+    match dl.kind {
+        DownloadKind::Http => run_http(engine, dl, handle, &settings, &client, &ctx).await,
+        DownloadKind::Hls | DownloadKind::Dash => {
+            run_media(engine, dl, handle, &settings, &client, &ctx).await
+        }
+        DownloadKind::Site => {
+            let tool = engine
+                .ytdlp()
+                .ok_or_else(|| Error::Message("yt-dlp is not available".into()))?;
+            site::run(engine, dl, handle, &settings, &ctx, &tool).await
+        }
+    }
+}
+
+async fn run_http(
+    engine: &Arc<Engine>,
+    dl: &mut Download,
+    handle: &TaskHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    ctx: &RequestContext,
+) -> Result<()> {
+    let probe = http::probe(client, &dl.url, ctx, &settings.user_agent).await?;
+    if handle.cancel.is_cancelled() {
+        return Err(segmented::cancel_error(&handle.intent));
+    }
+
+    dl.final_url = Some(probe.final_url.clone());
+    if let Some(mime) = &probe.mime {
+        dl.mime_type = Some(mime.clone());
+    }
+    let meta = dl.meta.clone().unwrap_or_else(|| serde_json::json!({}));
+    let custom_filename = meta
+        .get("customFilename")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let existing = dl.filename.clone();
+    let existing_ext = util::extension_of(&existing);
+    let weak_name = existing_ext.is_empty() || existing_ext == "bin";
+    let candidate = if custom_filename {
+        existing.clone()
+    } else if let Some(name) = probe.filename.as_deref().filter(|n| !n.trim().is_empty()) {
+        name.to_string()
+    } else if weak_name {
+        meta.get("title")
+            .and_then(|v| v.as_str())
+            .map(|t| t.trim())
+            .filter(|t| t.len() >= 2)
+            .map(util::sanitize_filename)
+            .unwrap_or(existing)
+    } else {
+        existing
+    };
+    let candidate = util::sanitize_filename(&util::apply_mime_extension(
+        &candidate,
+        probe.mime.as_deref(),
+    ));
+    if candidate != dl.filename {
+        dl.filename = candidate;
+        let dir = PathBuf::from(&dl.directory);
+        dl.file_path = Some(dir.join(&dl.filename).to_string_lossy().to_string());
+        if settings.auto_categorize {
+            dl.category = util::categorize(
+                &util::extension_of(&dl.filename),
+                &engine.custom_category_extensions(),
+            );
+        }
+    }
+
+    let dir = PathBuf::from(&dl.directory);
+    util::ensure_dir(&dir)?;
+
+    let total = probe.total_bytes;
+    let different_remote = dl
+        .etag
+        .as_deref()
+        .zip(probe.etag.as_deref())
+        .map(|(a, b)| a != b)
+        .unwrap_or(false);
+    if different_remote {
+        tracing::info!(id = %dl.id, "remote file changed, restarting download");
+        engine.db.delete_segments(&dl.id)?;
+    }
+    dl.etag = probe.etag.clone();
+    dl.last_modified = probe.last_modified.clone();
+    dl.resumable = probe.resumable;
+    dl.total_bytes = total;
+    handle.progress.set_total(total);
+
+    let final_path = PathBuf::from(
+        dl.file_path
+            .clone()
+            .unwrap_or_else(|| dir.join(&dl.filename).to_string_lossy().to_string()),
+    );
+    let temp_path = PathBuf::from(
+        dl.temp_path
+            .clone()
+            .unwrap_or_else(|| format!("{}.fdmxpart", final_path.display())),
+    );
+    dl.temp_path = Some(temp_path.to_string_lossy().to_string());
+
+    let already = engine.db.segments(&dl.id)?;
+    let mut resumed: u64 = already.iter().map(|s| s.downloaded).sum();
+    let temp_exists = temp_path.exists();
+    if temp_exists {
+        if let Ok(meta) = std::fs::metadata(&temp_path) {
+            if meta.len() < resumed {
+                resumed = 0;
+            }
+        }
+    } else {
+        resumed = 0;
+    }
+
+    if total > 0 {
+        let needed = total.saturating_sub(resumed);
+        let available = util::free_space(&dir);
+        if available > 0 && available < needed + 32 * 1024 * 1024 {
+            return Err(Error::InsufficientSpace {
+                need: needed,
+                available,
+            });
+        }
+    }
+
+    let connections = dl
+        .max_connections
+        .unwrap_or(settings.max_connections)
+        .clamp(1, 32);
+
+    if dl.resumable && total > 0 {
+        let plan = plan_segments(total, connections);
+        let ranges_match = already.len() == plan.len()
+            && already
+                .iter()
+                .zip(plan.iter())
+                .all(|(s, (start, end))| s.start == *start && s.end == *end);
+        let use_resume = ranges_match && temp_exists && resumed > 0;
+        let segs: Vec<Segment> = plan
+            .iter()
+            .enumerate()
+            .map(|(i, (start, end))| Segment {
+                id: 0,
+                download_id: dl.id.clone(),
+                idx: i as u32,
+                start: *start,
+                end: *end,
+                downloaded: if use_resume {
+                    already
+                        .iter()
+                        .find(|s| s.idx == i as u32)
+                        .map(|s| s.downloaded.min(end - start + 1))
+                        .unwrap_or(0)
+                } else {
+                    0
+                },
+                status: if use_resume {
+                    "progress".into()
+                } else {
+                    "pending".into()
+                },
+            })
+            .collect();
+        let sum: u64 = segs.iter().map(|s| s.downloaded).sum();
+        handle.progress.downloaded.store(sum, Ordering::Relaxed);
+        handle.meter.reset(sum);
+        *handle.segments.lock() = segs.clone();
+
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&temp_path)?;
+        file.set_len(total)?;
+        let file = Arc::new(file);
+
+        if !use_resume {
+            engine.db.delete_segments(&dl.id)?;
+            for seg in &segs {
+                engine.db.save_segment(seg)?;
+            }
+        }
+
+        handle
+            .progress
+            .segments_total
+            .store(segs.len() as u32, Ordering::Relaxed);
+        handle.progress.segments_done.store(
+            segs.iter().filter(|s| s.is_complete()).count() as u32,
+            Ordering::Relaxed,
+        );
+
+        let tc = Arc::new(TransferContext {
+            client: client.clone(),
+            url: dl.url.clone(),
+            ctx: ctx.clone(),
+            default_ua: settings.user_agent.clone(),
+            file: file.clone(),
+            segments: handle.segments.clone(),
+            progress: handle.progress.clone(),
+            cancel: handle.cancel.clone(),
+            intent: handle.intent.clone(),
+            local: handle.local.clone(),
+            global: engine.global.clone(),
+            max_retries: settings.max_retries,
+        });
+
+        match segmented::download_segmented(tc).await {
+            Ok(()) => {}
+            Err(Error::NotResumable) if handle.progress.downloaded.load(Ordering::Relaxed) == 0 => {
+                tracing::warn!(id = %dl.id, "server rejected range requests, falling back to single stream");
+                dl.resumable = false;
+                engine.db.delete_segments(&dl.id)?;
+                file.set_len(0)?;
+                single_stream_http(engine, dl, handle, settings, client, ctx, &temp_path, total)
+                    .await?;
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        single_stream_http(engine, dl, handle, settings, client, ctx, &temp_path, total).await?;
+    }
+
+    if handle.cancel.is_cancelled() {
+        return Err(segmented::cancel_error(&handle.intent));
+    }
+
+    let file_len = std::fs::metadata(&temp_path).map(|m| m.len()).unwrap_or(0);
+    if total > 0 && file_len != total {
+        return Err(Error::Truncated {
+            got: file_len,
+            expected: total,
+        });
+    }
+    if total == 0 {
+        dl.total_bytes = file_len;
+    }
+    handle
+        .progress
+        .downloaded
+        .store(file_len, Ordering::Relaxed);
+
+    verify_checksum(dl, &temp_path).await?;
+
+    let final_path = util::unique_path(&dir, &dl.filename);
+    std::fs::rename(&temp_path, &final_path)?;
+    dl.file_path = Some(final_path.to_string_lossy().to_string());
+    dl.temp_path = None;
+    dl.total_bytes = file_len;
+    dl.downloaded_bytes = file_len;
+    Ok(())
+}
+
+async fn single_stream_http(
+    engine: &Arc<Engine>,
+    dl: &mut Download,
+    handle: &TaskHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    ctx: &RequestContext,
+    temp_path: &Path,
+    total: u64,
+) -> Result<()> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(true)
+        .open(temp_path)?;
+    handle.progress.downloaded.store(0, Ordering::Relaxed);
+    handle.meter.reset(0);
+    let seg = Segment {
+        id: 0,
+        download_id: dl.id.clone(),
+        idx: 0,
+        start: 0,
+        end: if total > 0 {
+            total - 1
+        } else {
+            crate::media::hls::UNKNOWN_END
+        },
+        downloaded: 0,
+        status: "progress".into(),
+    };
+    *handle.segments.lock() = vec![seg];
+    handle.progress.segments_total.store(1, Ordering::Relaxed);
+    let tc = Arc::new(TransferContext {
+        client: client.clone(),
+        url: dl.url.clone(),
+        ctx: ctx.clone(),
+        default_ua: settings.user_agent.clone(),
+        file: Arc::new(file),
+        segments: handle.segments.clone(),
+        progress: handle.progress.clone(),
+        cancel: handle.cancel.clone(),
+        intent: handle.intent.clone(),
+        local: handle.local.clone(),
+        global: engine.global.clone(),
+        max_retries: settings.max_retries,
+    });
+    segmented::download_single_stream(tc).await?;
+    Ok(())
+}
+
+async fn run_media(
+    engine: &Arc<Engine>,
+    dl: &mut Download,
+    handle: &TaskHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    ctx: &RequestContext,
+) -> Result<()> {
+    let meta = dl.meta.clone().unwrap_or_else(|| serde_json::json!({}));
+    let manifest_url = meta
+        .get("mediaUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&dl.url)
+        .to_string();
+    let variant_id = meta
+        .get("variantId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("v0")
+        .to_string();
+    let kind = dl.kind.as_str();
+    let plan = media::resolve_plan(
+        client,
+        kind,
+        &manifest_url,
+        &variant_id,
+        ctx,
+        &settings.user_agent,
+    )
+    .await?;
+    if handle.cancel.is_cancelled() {
+        return Err(segmented::cancel_error(&handle.intent));
+    }
+
+    let dir = PathBuf::from(&dl.directory);
+    util::ensure_dir(&dir)?;
+    let stem = Path::new(&dl.filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| util::sanitize_filename(s))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "video".into());
+    let ext = plan.container.clone();
+    dl.filename = format!("{stem}.{ext}");
+    dl.category = if settings.auto_categorize {
+        util::categorize(&ext, &engine.custom_category_extensions())
+    } else {
+        dl.category.clone()
+    };
+    if let Ok(books) = engine.db.list_categories() {
+        if let Some(cat) = books.iter().find(|c| c.name == dl.category) {
+            if let Some(custom_dir) = &cat.directory {
+                if std::path::Path::new(custom_dir).is_absolute() {
+                    dl.directory = custom_dir.clone();
+                }
+            }
+        }
+    }
+    let dir = PathBuf::from(&dl.directory);
+    util::ensure_dir(&dir)?;
+    let final_path = util::unique_path(&dir, &dl.filename);
+    let temp_path = PathBuf::from(format!("{}.fdmxpart", final_path.display()));
+    dl.file_path = Some(final_path.to_string_lossy().to_string());
+    dl.temp_path = Some(temp_path.to_string_lossy().to_string());
+    dl.total_bytes = 0;
+    handle.progress.set_total(0);
+    handle.progress.downloaded.store(0, Ordering::Relaxed);
+    handle
+        .progress
+        .segments_total
+        .store(plan.parts.len() as u32, Ordering::Relaxed);
+    handle.progress.segments_done.store(0, Ordering::Relaxed);
+
+    let parts_dir = PathBuf::from(format!("{}.parts", temp_path.display()));
+    let mctx = MediaDownloadContext {
+        client: client.clone(),
+        ctx: ctx.clone(),
+        default_ua: settings.user_agent.clone(),
+        temp_path: temp_path.clone(),
+        parts_dir,
+        progress: handle.progress.clone(),
+        cancel: handle.cancel.clone(),
+        intent: handle.intent.clone(),
+        local: handle.local.clone(),
+        global: engine.global.clone(),
+        max_retries: settings.max_retries,
+    };
+    if let Err(e) = tokio::select! {
+        res = media_dl::download_media(&mctx, &plan) => res,
+        _ = handle.cancel.cancelled() => Err(segmented::cancel_error(&handle.intent)),
+    } {
+        return Err(e);
+    }
+
+    let total = std::fs::metadata(&temp_path)?.len();
+    dl.total_bytes = total;
+    handle.progress.set_total(total);
+    handle.progress.downloaded.store(total, Ordering::Relaxed);
+    verify_checksum(dl, &temp_path).await?;
+
+    let mut final_source = temp_path.clone();
+    let mut final_ext = ext.clone();
+    if settings.auto_remux && ext == "ts" {
+        if let Some(ff) = engine.ffmpeg() {
+            let remux_target = util::unique_path(&dir, &format!("{stem}.mp4"));
+            match ffmpeg::remux_mp4(&ff.path, &temp_path, &remux_target).await {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&temp_path);
+                    final_source = remux_target;
+                    final_ext = "mp4".into();
+                }
+                Err(e) => {
+                    tracing::warn!("auto-remux failed, keeping TS file: {e}");
+                }
+            }
+        }
+    }
+
+    if final_ext != ext {
+        dl.filename = format!("{stem}.{final_ext}");
+        dl.category = util::categorize(&final_ext, &engine.custom_category_extensions());
+    }
+    let target = if final_source == temp_path {
+        let target = util::unique_path(&dir, &dl.filename);
+        std::fs::rename(&final_source, &target)?;
+        target
+    } else {
+        final_source
+    };
+    dl.filename = target
+        .file_name()
+        .and_then(|f| f.to_str())
+        .unwrap_or(&dl.filename)
+        .to_string();
+    dl.file_path = Some(target.to_string_lossy().to_string());
+    dl.temp_path = None;
+    dl.downloaded_bytes = total;
+    Ok(())
+}
+
+async fn verify_checksum(dl: &mut Download, path: &Path) -> Result<()> {
+    let (Some(algo), Some(expected)) =
+        (dl.checksum_algorithm.clone(), dl.checksum_expected.clone())
+    else {
+        return Ok(());
+    };
+    let path = path.to_path_buf();
+    let actual = tokio::task::spawn_blocking(move || http::hash_file(&path, &algo))
+        .await
+        .map_err(Error::from)??;
+    dl.checksum_actual = Some(actual.clone());
+    if !actual.eq_ignore_ascii_case(&expected) {
+        return Err(Error::Checksum { expected, actual });
+    }
+    Ok(())
+}
+
+fn finalize(engine: &Arc<Engine>, mut dl: Download, handle: TaskHandle, result: Result<()>) {
+    engine.inner.lock().tasks.remove(&dl.id);
+    let segments = handle.segments.lock().clone();
+    for seg in segments {
+        let _ = engine.db.save_segment(&seg);
+    }
+    let downloaded = handle.progress.downloaded.load(Ordering::Relaxed);
+    let total = handle.progress.total.load(Ordering::Relaxed);
+    let peak = handle.meter.peak().min(u64::MAX as f64) as u64;
+    dl.peak_speed = dl.peak_speed.max(peak);
+    dl.downloaded_bytes = downloaded;
+    if total > 0 {
+        dl.total_bytes = total;
+    }
+    dl.active_connections = 0;
+    dl.updated_at = util::now_rfc3339();
+    let result = match result {
+        Err(e) if !e.is_cancel() && handle.cancel.is_cancelled() => {
+            Err(segmented::cancel_error(&handle.intent))
+        }
+        other => other,
+    };
+
+    match result {
+        Ok(()) => {
+            if let Some(path) = &dl.file_path {
+                if let Ok(meta) = std::fs::metadata(path) {
+                    dl.total_bytes = meta.len();
+                    dl.downloaded_bytes = meta.len();
+                }
+            }
+            dl.status = DownloadStatus::Completed;
+            dl.completed_at = Some(dl.updated_at.clone());
+            dl.error = None;
+            dl.temp_path = None;
+            let _ = engine.db.save_download(&dl);
+            let _ = engine.db.dequeue(&dl.id);
+            let _ = engine.db.log_event(
+                Some(&dl.id),
+                "completed",
+                Some(&util::human_bytes(dl.total_bytes)),
+            );
+            if engine.settings.read().notifications.enabled
+                && engine.settings.read().notifications.on_completed
+            {
+                engine.send_notification(
+                    "completed",
+                    "Download complete".into(),
+                    dl.filename.clone(),
+                );
+            }
+        }
+        Err(e) if matches!(e, Error::Paused) => {
+            dl.status = DownloadStatus::Paused;
+            let _ = engine.db.save_download(&dl);
+            let _ = engine
+                .db
+                .log_event(Some(&dl.id), "paused", Some("interrupted"));
+        }
+        Err(e) if matches!(e, Error::Cancelled) => {
+            let _ = remove_temp_files(&dl);
+            dl.status = DownloadStatus::Cancelled;
+            dl.downloaded_bytes = 0;
+            dl.error = None;
+            let _ = engine.db.delete_segments(&dl.id);
+            let _ = engine.db.save_download(&dl);
+            let _ = engine.db.dequeue(&dl.id);
+            let _ = engine.db.log_event(Some(&dl.id), "cancelled", None);
+        }
+        Err(e) => {
+            dl.status = DownloadStatus::Failed;
+            dl.error = Some(e.to_string());
+            dl.retry_count = dl.retry_count.saturating_add(1);
+            let _ = engine.db.save_download(&dl);
+            let _ = engine.db.dequeue(&dl.id);
+            let _ = engine
+                .db
+                .log_event(Some(&dl.id), "failed", Some(&e.to_string()));
+            if engine.settings.read().notifications.enabled
+                && engine.settings.read().notifications.on_failed
+            {
+                engine.send_notification(
+                    "failed",
+                    "Download failed".into(),
+                    format!("{}: {}", dl.filename, e),
+                );
+            }
+        }
+    }
+    engine.emit_changed(&dl);
+}
+
+pub fn history_events(engine: &Engine, limit: usize) -> Result<Vec<HistoryEvent>> {
+    engine.db.history(limit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn completed_download(id: &str, file: &Path, temp: &Path) -> Download {
+        let now = util::now_rfc3339();
+        Download {
+            id: id.into(),
+            url: "https://example.com/video.mp4".into(),
+            final_url: None,
+            filename: "video.mp4".into(),
+            directory: file.parent().unwrap().display().to_string(),
+            file_path: Some(file.display().to_string()),
+            temp_path: Some(temp.display().to_string()),
+            category: "Videos".into(),
+            kind: DownloadKind::Http,
+            status: DownloadStatus::Completed,
+            total_bytes: 4,
+            downloaded_bytes: 4,
+            resumable: false,
+            connections: 1,
+            active_connections: 0,
+            priority: 0,
+            speed_limit: None,
+            max_connections: None,
+            mime_type: Some("video/mp4".into()),
+            etag: None,
+            last_modified: None,
+            checksum_algorithm: None,
+            checksum_expected: None,
+            checksum_actual: None,
+            error: None,
+            retry_count: 0,
+            created_at: now.clone(),
+            started_at: Some(now.clone()),
+            completed_at: Some(now.clone()),
+            updated_at: now,
+            peak_speed: 0,
+            meta: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn remove_deletes_file_and_record() {
+        let dir = std::env::temp_dir().join(format!(
+            "fdmx-remove-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(dir.join("temp")).unwrap();
+        let file = dir.join("video.mp4");
+        let temp = dir.join("temp");
+        std::fs::write(&file, b"test").unwrap();
+        std::fs::write(temp.join("part"), b"part").unwrap();
+
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let engine = Engine::new(
+            db.clone(),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let dl = completed_download("remove-test", &file, &temp);
+        db.save_download(&dl).unwrap();
+
+        engine.remove(&dl.id, true).await.unwrap();
+
+        assert!(!file.exists());
+        assert!(!temp.exists());
+        assert!(db.get_download(&dl.id).unwrap().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rename_moves_file_and_updates_record() {
+        let dir = std::env::temp_dir().join(format!(
+            "fdmx-rename-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("video.mp4");
+        std::fs::write(&file, b"test").unwrap();
+
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let engine = Engine::new(
+            db.clone(),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let dl = completed_download("rename-test", &file, &dir.join("temp"));
+        db.save_download(&dl).unwrap();
+
+        let renamed = engine.rename(&dl.id, "renamed").unwrap();
+
+        assert_eq!(renamed.filename, "renamed.mp4");
+        assert!(!file.exists());
+        let target = dir.join("renamed.mp4");
+        assert!(target.exists());
+        let stored = db.get_download(&dl.id).unwrap().unwrap();
+        assert_eq!(stored.filename, "renamed.mp4");
+        assert_eq!(stored.file_path.as_deref(), Some(target.to_str().unwrap()));
+
+        std::fs::write(dir.join("existing.mp4"), b"other").unwrap();
+        assert!(engine.rename(&dl.id, "existing").is_err());
+        assert!(target.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

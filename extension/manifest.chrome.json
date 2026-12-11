@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "FDMX Download Manager",
+  "short_name": "FDMX",
+  "version": "1.0.0",
+  "description": "Send downloads and detected video/audio streams to FAHIM Download Manager. Developed by Fahim.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4RkEJ/ni2QLCJbiARomD24fOlV/py2SFK9Z3LHmkb4AKVZtiPqE3MbHhkObe7YP6QGngTrqiM1RilA0Es1bcuuSHrcXJ/tMoCzeW8YKA08Spm2EAifo0/QG5TEdO7kpbXYlnhmyAABU+HNoOQv6xx7fys62CKpL5rULxhiV8s0/E5dho+g8lbjFeRKMMdejmzFL6gxHBGCvoQC2qeg4Px98o8Ld7XhRP+nKiB/FUJEsl93TRoxHc+mVUroFPjmNMuMGlvk7QehKCZ3fO2QA1gI2IAXVHw1Marfg8P1ZtgwrQ/OzH3x9oxq2zc8pRTniX3XmlIBY+1ar7w9FQXcOx0QIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "contextMenus",
+    "storage",
+    "notifications",
+    "cookies",
+    "downloads",
+    "tabs",
+    "webRequest",
+    "scripting"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "FDMX Download Manager",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ]
+}
+
