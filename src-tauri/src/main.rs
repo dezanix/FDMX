@@ -2,6 +2,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod update;
+
 use fdmx_core::engine::http::RequestContext;
 use fdmx_core::engine::site;
 use fdmx_core::{
@@ -642,6 +644,16 @@ fn is_site_page(url: String) -> bool {
     site::is_supported_page(&url)
 }
 
+#[tauri::command]
+async fn check_update() -> Result<update::UpdateInfo, String> {
+    update::check().await
+}
+
+#[tauri::command]
+async fn download_update(info: update::DownloadRequest) -> Result<String, String> {
+    update::download(&info).await
+}
+
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -1095,6 +1107,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -1204,6 +1217,8 @@ fn main() {
             disk_free_space,
             app_version,
             is_site_page,
+            check_update,
+            download_update,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start FDMX");

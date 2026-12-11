@@ -207,6 +207,8 @@ export interface Settings {
   downloadDir: string;
   askDownloadDir: boolean;
   askVideoQuality: boolean;
+  clipboardMonitor: boolean;
+  autoUpdateCheck: boolean;
   simultaneousDownloads: number;
   maxConnections: number;
   defaultPriority: number;
@@ -243,6 +245,19 @@ export interface SystemInfo {
   ffmpegAvailable: boolean;
   ffmpegPath?: string | null;
   platform: string;
+}
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  available: boolean;
+  url: string;
+  notes: string;
+  publishedAt?: string | null;
+  assetName?: string | null;
+  assetUrl?: string | null;
+  assetSize?: number | null;
+  checksumUrl?: string | null;
 }
 
 export interface IntegrationStatus {

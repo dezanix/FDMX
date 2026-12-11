@@ -10,6 +10,7 @@ import type {
   SchedulerTask,
   Settings,
   SystemInfo,
+  UpdateInfo,
 } from "./types";
 
 export const api = {
@@ -89,6 +90,9 @@ export const api = {
   removeFile: (path: string) => invoke<void>("delete_path", { path }),
   freeSpace: (path: string) => invoke<number>("disk_free_space", { path }),
   appVersion: () => invoke<string>("app_version"),
+
+  checkUpdate: () => invoke<UpdateInfo>("check_update"),
+  downloadUpdate: (info: UpdateInfo) => invoke<string>("download_update", { info }),
 };
 
 export const events = {

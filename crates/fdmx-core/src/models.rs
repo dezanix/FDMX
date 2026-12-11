@@ -390,6 +390,10 @@ pub struct Settings {
     pub ask_download_dir: bool,
     #[serde(default = "default_true")]
     pub ask_video_quality: bool,
+    #[serde(default)]
+    pub clipboard_monitor: bool,
+    #[serde(default = "default_true")]
+    pub auto_update_check: bool,
     #[serde(default = "default_simultaneous")]
     pub simultaneous_downloads: u8,
     #[serde(default = "default_connections")]
@@ -473,6 +477,8 @@ impl Default for Settings {
             download_dir: crate::util::default_download_dir_string(),
             ask_download_dir: true,
             ask_video_quality: true,
+            clipboard_monitor: false,
+            auto_update_check: true,
             simultaneous_downloads: default_simultaneous(),
             max_connections: default_connections(),
             default_priority: 0,

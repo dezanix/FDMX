@@ -137,10 +137,17 @@ pub fn is_supported_page(url: &str) -> bool {
         ("vimeo.com", &["/"][..]),
         (
             "facebook.com",
-            &["/watch", "/reel/", "/videos/", "/share/"][..],
+            &[
+                "/watch",
+                "/reel/",
+                "/videos/",
+                "/share/",
+                "/stories/",
+                "/story.php",
+            ][..],
         ),
         ("fb.watch", &["/"][..]),
-        ("instagram.com", &["/reel/", "/p/", "/tv/"][..]),
+        ("instagram.com", &["/reel/", "/p/", "/tv/", "/stories/"][..]),
         ("tiktok.com", &["/@", "/video/"][..]),
         ("twitter.com", &["/i/status/", "/status/"][..]),
         ("x.com", &["/i/status/", "/status/"][..]),
@@ -859,7 +866,17 @@ mod tests {
         assert!(is_supported_page(
             "https://www.facebook.com/watch/?v=123456789"
         ));
-        assert!(!is_supported_page("https://www.youtube.com/"));
+        assert!(is_supported_page(
+            "https://www.instagram.com/stories/fahim/3123456789012345678/"
+        ));
+        assert!(is_supported_page(
+            "https://www.facebook.com/stories/1234567890/UzpfSVNDOjEyMzQ1Njc4OTA=/"
+        ));
+        assert!(is_supported_page(
+            "https://www.facebook.com/story.php?story_fbid=123456789&id=987654321"
+        ));
+        assert!(!is_supported_page("https://www.instagram.com/"));
+        assert!(!is_supported_page("https://www.facebook.com/"));
         assert!(!is_supported_page(
             "https://www.youtube.com/results?search_query=x"
         ));

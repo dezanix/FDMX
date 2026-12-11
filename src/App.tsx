@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useShallow } from "zustand/react/shallow";
 import { listen } from "@tauri-apps/api/event";
-import { AlertTriangle, Loader2, RefreshCw, WifiOff } from "lucide-react";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
+import { AlertTriangle, ClipboardPaste, Download as DownloadIcon, Loader2, RefreshCw, WifiOff, X } from "lucide-react";
 import { useApp } from "./lib/store";
-import { events } from "./lib/api";
+import { api, events } from "./lib/api";
 import { isTauri } from "./lib/tauri";
 import type { DetectedMedia, Download, MediaRequest, ProgressBatch } from "./lib/types";
 import { Logo } from "./components/Brand";
@@ -127,8 +128,11 @@ export default function App() {
     })),
   );
   const selectedCategory = useApp((s) => s.selectedCategory);
+  const settings = useApp((s) => s.settings);
   const [splash, setSplash] = useState(true);
+  const [clipboardLink, setClipboardLink] = useState<string | null>(null);
   const started = useRef(false);
+  const updateChecked = useRef(false);
 
   useEffect(() => {
     if (started.current) return;
@@ -204,6 +208,57 @@ export default function App() {
   }, [ready, refreshDownloads, refreshMedia, refreshHistory, refreshScheduler]);
 
   useEffect(() => {
+    if (!ready || !settings?.clipboardMonitor || !isTauri()) {
+      setClipboardLink(null);
+      return;
+    }
+    let disposed = false;
+    let last = "";
+    let primed = false;
+    const poll = async () => {
+      if (disposed || !document.hasFocus()) return;
+      try {
+        const text = (await readText()).trim();
+        if (!primed) {
+          primed = true;
+          last = text;
+          return;
+        }
+        if (!text || text === last) return;
+        last = text;
+        if (/^https?:\/\/\S+$/i.test(text) && !/\s/.test(text)) {
+          setClipboardLink(text);
+        }
+      } catch {
+        // Clipboard access can be denied by the webview; monitoring stays silent.
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 1800);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [ready, settings?.clipboardMonitor]);
+
+  useEffect(() => {
+    if (!ready || !isTauri() || !settings?.autoUpdateCheck || updateChecked.current) return;
+    updateChecked.current = true;
+    void api
+      .checkUpdate()
+      .then((info) => {
+        if (info.available) {
+          toast(
+            `FDMX ${info.latest} is available`,
+            "Open Settings → Updates to download the verified installer.",
+            "info",
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, [ready, settings?.autoUpdateCheck, toast]);
+
+  useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         e.preventDefault();
@@ -273,6 +328,36 @@ export default function App() {
       </div>
       <AddDownloadModal />
       <MediaQualityModal />
+      <AnimatePresence>
+        {clipboardLink && (
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.98 }}
+            className="fixed bottom-4 left-[250px] z-40 flex max-w-[480px] items-center gap-2.5 rounded-xl border border-[rgb(var(--accent)/0.35)] bg-[var(--panel-solid)] px-3 py-2.5 shadow-2xl"
+          >
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--accent)/0.14)] text-[rgb(var(--accent))]">
+              <ClipboardPaste size={15} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11.5px] font-semibold text-[var(--text)]">Download link copied</div>
+              <div className="truncate text-[10px] text-subtle">{clipboardLink}</div>
+            </div>
+            <button
+              className="btn btn-primary h-7 shrink-0 px-2.5 text-[10.5px]"
+              onClick={() => {
+                setAddOpen(true, clipboardLink);
+                setClipboardLink(null);
+              }}
+            >
+              <DownloadIcon size={12} /> Add
+            </button>
+            <button className="icon-btn h-7 w-7 shrink-0" onClick={() => setClipboardLink(null)} aria-label="Dismiss">
+              <X size={12} />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <Toasts />
       <AnimatePresence>{splash && <Splash />}</AnimatePresence>
     </div>

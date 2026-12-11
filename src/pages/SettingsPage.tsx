@@ -15,6 +15,7 @@ import {
   Palette,
   Pencil,
   Plus,
+  RefreshCw,
   Rocket,
   RotateCcw,
   Save,
@@ -25,7 +26,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/api";
 import { applyTheme, useApp } from "../lib/store";
-import type { Category, IntegrationStatus, Settings } from "../lib/types";
+import type { Category, IntegrationStatus, Settings, UpdateInfo } from "../lib/types";
 import { bytes } from "../lib/format";
 import { Modal, PageHeader, Segmented, Toggle } from "../components/UI";
 
@@ -48,6 +49,9 @@ export function SettingsPage() {
   const [registering, setRegistering] = useState(false);
   const [ffmpeg, setFfmpeg] = useState<{ available: boolean; path?: string | null; version?: string | null } | null>(null);
   const [catModal, setCatModal] = useState<{ id: string; name: string; extensions: string; directory: string; builtin: boolean } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
@@ -176,6 +180,39 @@ export function SettingsPage() {
     }
   };
 
+  const checkUpdate = async (silent = false) => {
+    setCheckingUpdate(true);
+    try {
+      const info = await api.checkUpdate();
+      setUpdateInfo(info);
+      if (!silent) {
+        toast(
+          info.available ? `FDMX ${info.latest} is available` : "You are up to date",
+          info.available ? "A newer GitHub release is ready to download." : `Latest release: ${info.latest}`,
+          info.available ? "info" : "success",
+        );
+      }
+    } catch (e) {
+      if (!silent) toast("Update check failed", String(e), "error");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const installUpdate = async () => {
+    if (!updateInfo?.assetUrl || !updateInfo.checksumUrl) return;
+    setDownloadingUpdate(true);
+    try {
+      const path = await api.downloadUpdate(updateInfo);
+      toast("Update downloaded", "Opening the verified installer…", "success");
+      await api.openPath(path);
+    } catch (e) {
+      toast("Could not download update", String(e), "error");
+    } finally {
+      setDownloadingUpdate(false);
+    }
+  };
+
   if (!draft) {
     return (
       <div className="space-y-3">
@@ -278,6 +315,12 @@ export function SettingsPage() {
             desc="Show resolution and audio-only choices before downloading videos from supported sites."
             checked={draft.askVideoQuality}
             onChange={(v) => set("askVideoQuality", v)}
+          />
+          <SwitchRow
+            title="Monitor clipboard for links"
+            desc="Show a quick prompt when you copy an http(s) download link while FDMX is focused."
+            checked={draft.clipboardMonitor}
+            onChange={(v) => set("clipboardMonitor", v)}
           />
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -581,6 +624,63 @@ export function SettingsPage() {
               <option value="dashboard">Show dashboard</option>
               <option value="tray">Start in tray</option>
             </select>
+          </div>
+        </div>
+      </Section>
+
+      <Section
+        icon={<RefreshCw size={15} />}
+        title="Updates"
+        description="Check GitHub Releases and install a checksum-verified update."
+      >
+        <div className="space-y-3">
+          <SwitchRow
+            title="Check for updates on launch"
+            desc="Ask GitHub once per launch whether a newer FDMX release exists."
+            checked={draft.autoUpdateCheck}
+            onChange={(v) => set("autoUpdateCheck", v)}
+          />
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[12px] font-medium text-[var(--text)]">Installed version</div>
+                <div className="mt-0.5 text-[10px] text-subtle">
+                  FDMX v{info?.version ?? "—"}
+                  {updateInfo && (
+                    <> · latest release {updateInfo.available ? `v${updateInfo.latest} available` : "is already installed"}</>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {updateInfo?.available && updateInfo.assetUrl && updateInfo.checksumUrl && (
+                  <button
+                    className="btn btn-primary h-7 px-2.5 text-[10.5px]"
+                    onClick={() => void installUpdate()}
+                    disabled={downloadingUpdate}
+                  >
+                    {downloadingUpdate ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                    Download v{updateInfo.latest}
+                  </button>
+                )}
+                <button
+                  className="btn h-7 px-2.5 text-[10.5px]"
+                  onClick={() => void checkUpdate()}
+                  disabled={checkingUpdate}
+                >
+                  {checkingUpdate ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                  Check now
+                </button>
+              </div>
+            </div>
+            {updateInfo?.available && updateInfo.notes && (
+              <pre className="mt-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--panel-strong)] p-2.5 font-sans text-[10px] leading-relaxed text-muted">
+                {updateInfo.notes.slice(0, 1200)}
+              </pre>
+            )}
+          </div>
+          <div className="text-[10px] leading-relaxed text-subtle">
+            Updates are downloaded from <span className="font-mono">github.com/dezanix/FDMX/releases</span> and verified
+            against the release&apos;s SHA-256 checksum before the installer opens.
           </div>
         </div>
       </Section>
