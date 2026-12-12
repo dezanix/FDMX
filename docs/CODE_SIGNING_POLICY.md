@@ -1,8 +1,8 @@
 # Code Signing Policy
 
-FDMX is an open-source Windows download manager. Signed Windows releases are
+FDMX is an open-source Windows download manager. Signed Windows releases will be
 produced through the [SignPath Foundation](https://signpath.org/) program and
-[SignPath.io](https://signpath.io/).
+[SignPath.io](https://signpath.io/) once the project's application is approved.
 
 ## Project
 
