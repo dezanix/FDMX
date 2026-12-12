@@ -7,6 +7,8 @@
 
 FDMX downloads files with multiple connections, captures video and audio streams, hands login-protected pages the browser's cookies and headers, schedules transfers, verifies integrity and stays out of your way. **Developed by Fahim.** Free, local and private: no accounts, no ads, no telemetry, no cloud.
 
+**Code signing:** FDMX releases are being onboarded to [SignPath Foundation](https://signpath.org/); until approval, builds are unsigned. The project's [code signing policy](docs/CODE_SIGNING_POLICY.md) and [privacy policy](docs/PRIVACY.md) are published in this repository.
+
 ## Screenshots
 
 ![FDMX overview](docs/screenshots/overview.png)
@@ -63,7 +65,7 @@ The closest open-source alternatives are **AB Download Manager**, **Motrix** and
 | Proxy | **Yes** — `http://` or `socks5://` in Settings → Network |
 | Clipboard monitoring | **Optional** — Settings → Downloads; off by default for privacy |
 | Auto-update | **Update check + verified installer** — silent install is not enabled |
-| Code signing | **Pending a trusted Authenticode certificate** — see [docs/SIGNING.md](docs/SIGNING.md) |
+| Code signing | **SignPath Foundation application pending** — policy in [docs/CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md) |
 | BitTorrent / magnet | **Not supported** |
 | Cross-platform desktop | **Windows x64 only** |
 
@@ -147,13 +149,15 @@ The engine was also verified end-to-end through the app's named pipe: an 8 MB ra
 - Default downloads go to `%USERPROFILE%\Downloads\FDMX`.
 - Passwords are encrypted with Windows DPAPI. Nothing is uploaded anywhere.
 - Browser integration is optional and communicates only with the local FDMX desktop app over `\\.\pipe\fdmx-ipc`.
-- The update checker contacts `api.github.com` only to read the latest public release; it does not send download history or identifiers.
+- The update checker reads the public `github.com/dezanix/FDMX/releases/latest` page; it does not send download history or identifiers. See [docs/PRIVACY.md](docs/PRIVACY.md).
 
 ## Documentation
 
 - [Install and first run](docs/INSTALL.md)
 - [Build from source](docs/BUILD.md)
-- [Windows code signing](docs/SIGNING.md)
+- [Code signing policy](docs/CODE_SIGNING_POLICY.md)
+- [Windows signing setup](docs/SIGNING.md)
+- [Privacy policy](docs/PRIVACY.md)
 - [Browser extension setup](docs/EXTENSION_SETUP.md)
 - [Architecture and protocols](docs/ARCHITECTURE.md)
 

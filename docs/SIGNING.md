@@ -72,5 +72,5 @@ Do not put certificates or passwords in the repository, workflow YAML or release
 
 ## Current status
 
-No code-signing certificate is installed on the build machine used for the public release, and no signing secret has been provided. The v1.1.1 release is therefore unsigned. Provide a certificate (thumbprint or PFX) or an Azure/SignPath setup and the same release can be re-signed without code changes.
+FDMX has applied to the [SignPath Foundation](https://signpath.org/) free code-signing program. Until that application is approved and the signed GitHub Actions release workflow is enabled, public releases are unsigned. No signing private key is stored on the build machine. The project's roles, signing scope and rules are published in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
