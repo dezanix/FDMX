@@ -8,7 +8,7 @@
 
 ## Installer
 
-1. Run `FDMX_1.0.0_x64-setup.exe` (NSIS) or the `.msi` package from `target/release/bundle/`.
+1. Run `FDMX_1.1.1_x64-setup.exe` (NSIS) or the `.msi` package from `target/release/bundle/`.
 2. The installer is per-user by default, so it does not require administrator rights.
 3. Launch **FAHIM Download Manager** from the Start menu.
 
@@ -45,3 +45,4 @@ A release executable can run without installation. Build it with `scripts/build-
 - If you used browser integration, choose **Unregister browser integration** first, or remove the native-messaging registry keys manually.
 - Downloaded files are never deleted by the uninstaller. Remove `%USERPROFILE%\Downloads\FDMX` yourself if you no longer need them.
 - Optional cleanup: delete the app data folder shown in **Settings → About** to remove the database, history and settings.
+

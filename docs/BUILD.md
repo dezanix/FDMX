@@ -32,7 +32,7 @@ This builds `fdmx-nmh` first, then starts Vite on port 1420 and the Tauri window
 ## Tests and checks
 
 ```powershell
-npm run test          # cargo test --workspace (54 core + 3 desktop tests)
+npm run test          # cargo test --workspace (54 core + 4 desktop tests)
 npm run typecheck     # tsc -b
 npm run build         # production React bundle
 cargo check --workspace
@@ -93,8 +93,8 @@ Unsigned builds work but Windows SmartScreen may warn. To remove that warning yo
 $env:FDMX_SIGN_THUMBPRINT = "0123456789ABCDEF0123456789ABCDEF01234567"
 
 powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 `
-  target/release/bundle/nsis/FDMX_1.0.0_x64-setup.exe `
-  target/release/bundle/msi/FDMX_1.0.0_x64_en-US.msi `
+  target/release/bundle/nsis/FDMX_1.1.1_x64-setup.exe `
+  target/release/bundle/msi/FDMX_1.1.1_x64_en-US.msi `
   target/release/fdmx-desktop.exe
 ```
 
@@ -119,4 +119,5 @@ npm run app:build
 - **Linker errors**: install the Visual Studio C++ workload and Windows 10/11 SDK.
 - **Blank window in dev**: ensure Vite is listening on `http://localhost:1420` and no other process uses that port.
 - **Browser bridge not found**: run `npm run sidecar` (release) or `npm run build:nmh` (debug) and keep `fdmx-nmh.exe` next to the desktop executable.
+
 

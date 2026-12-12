@@ -22,8 +22,8 @@ Set either a certificate thumbprint (certificate installed in `Cert:\CurrentUser
 $env:FDMX_SIGN_THUMBPRINT = "0123456789ABCDEF0123456789ABCDEF01234567"
 
 powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 `
-  target/release/bundle/nsis/FDMX_1.0.0_x64-setup.exe `
-  target/release/bundle/msi/FDMX_1.0.0_x64_en-US.msi `
+  target/release/bundle/nsis/FDMX_1.1.1_x64-setup.exe `
+  target/release/bundle/msi/FDMX_1.1.1_x64_en-US.msi `
   target/release/fdmx-desktop.exe
 ```
 
@@ -33,7 +33,7 @@ PFX alternative:
 $env:FDMX_SIGN_PFX = "C:\secure\fdmx-codesign.pfx"
 $env:FDMX_SIGN_PFX_PASSWORD = "..."
 
-powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 target/release/bundle/nsis/FDMX_1.0.0_x64-setup.exe
+powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 target/release/bundle/nsis/FDMX_1.1.1_x64-setup.exe
 ```
 
 The script uses the Windows SDK `signtool.exe`, SHA-256 file digest, and a public timestamp server. It verifies each signature with `/pa /v` after signing.
@@ -42,9 +42,9 @@ The script uses the Windows SDK `signtool.exe`, SHA-256 file digest, and a publi
 
 ```powershell
 & "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64\signtool.exe" verify /pa /v `
-  target/release/bundle/nsis/FDMX_1.0.0_x64-setup.exe
+  target/release/bundle/nsis/FDMX_1.1.1_x64-setup.exe
 
-Get-AuthenticodeSignature target/release/bundle/nsis/FDMX_1.0.0_x64-setup.exe |
+Get-AuthenticodeSignature target/release/bundle/nsis/FDMX_1.1.1_x64-setup.exe |
   Format-List Status, StatusMessage, SignerCertificate
 ```
 
@@ -72,4 +72,5 @@ Do not put certificates or passwords in the repository, workflow YAML or release
 
 ## Current status
 
-No code-signing certificate is installed on the build machine used for the public release, and no signing secret has been provided. The v1.0.0 release is therefore unsigned. Provide a certificate (thumbprint or PFX) or an Azure/SignPath setup and the same release can be re-signed without code changes.
+No code-signing certificate is installed on the build machine used for the public release, and no signing secret has been provided. The v1.1.1 release is therefore unsigned. Provide a certificate (thumbprint or PFX) or an Azure/SignPath setup and the same release can be re-signed without code changes.
+

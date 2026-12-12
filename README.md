@@ -134,7 +134,7 @@ See [docs/EXTENSION_SETUP.md](docs/EXTENSION_SETUP.md) for details and troublesh
 
 ```powershell
 $env:Path="$env:USERPROFILE\.cargo\bin;$env:Path"
-npm run test          # 57 engine/database/media/site/update tests
+npm run test          # 58 engine/database/media/site/update tests
 npm run typecheck     # TypeScript project build
 npm run build         # production frontend bundle
 ```

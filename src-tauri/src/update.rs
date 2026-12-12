@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-const RELEASES_API: &str = "https://api.github.com/repos/dezanix/FDMX/releases/latest";
+const RELEASES_LATEST: &str = "https://github.com/dezanix/FDMX/releases/latest";
 const RELEASE_PREFIX: &str = "https://github.com/dezanix/FDMX/releases/download/";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,80 +38,54 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-fn asset_name(asset: &serde_json::Value) -> &str {
-    asset.get("name").and_then(|v| v.as_str()).unwrap_or("")
-}
-
-fn asset_url(asset: &serde_json::Value) -> Option<String> {
-    asset
-        .get("browser_download_url")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-}
-
 pub async fn check() -> Result<UpdateInfo, String> {
-    let response = client()?
-        .get(RELEASES_API)
-        .header("Accept", "application/vnd.github+json")
+    let response = reqwest::Client::builder()
+        .user_agent(format!("FDMX/{VERSION}"))
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(RELEASES_LATEST)
         .send()
         .await
         .map_err(|e| format!("update check failed: {e}"))?;
-    if !response.status().is_success() {
+
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("FDMX has no published releases yet".into());
+    }
+    if !response.status().is_redirection() {
         return Err(format!(
             "GitHub returned {} while checking for updates",
             response.status()
         ));
     }
-    let json: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("invalid update response: {e}"))?;
 
-    let latest = json
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim_start_matches(['v', 'V'])
-        .to_string();
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| "GitHub did not redirect to a release tag".to_string())?;
+    let tag = release_tag(location).ok_or_else(|| "invalid release tag".to_string())?;
+    let latest = tag.trim_start_matches(['v', 'V']).to_string();
     if latest.is_empty() {
         return Err("GitHub release has no version tag".into());
     }
 
-    let assets = json
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let setup = assets.iter().find(|asset| {
-        let name = asset_name(asset).to_ascii_lowercase();
-        name.ends_with("-setup.exe") || name.ends_with("setup.exe")
-    });
-    let checksums = assets
-        .iter()
-        .find(|asset| asset_name(asset).eq_ignore_ascii_case("SHA256SUMS.txt"));
+    let asset_name = format!("FDMX_{latest}_x64-setup.exe");
+    let asset_url = format!("{RELEASE_PREFIX}{tag}/{asset_name}");
+    let checksum_url = format!("{RELEASE_PREFIX}{tag}/SHA256SUMS.txt");
 
     Ok(UpdateInfo {
         current: VERSION.to_string(),
         latest: latest.clone(),
         available: is_newer(&latest, VERSION),
-        url: json
-            .get("html_url")
-            .and_then(|v| v.as_str())
-            .unwrap_or("https://github.com/dezanix/FDMX/releases")
-            .to_string(),
-        notes: json
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        published_at: json
-            .get("published_at")
-            .and_then(|v| v.as_str())
-            .map(str::to_string),
-        asset_name: setup.map(|asset| asset_name(asset).to_string()),
-        asset_url: setup.and_then(asset_url),
-        asset_size: setup.and_then(|asset| asset.get("size").and_then(|v| v.as_u64())),
-        checksum_url: checksums.and_then(asset_url),
+        url: format!("https://github.com/dezanix/FDMX/releases/tag/{tag}"),
+        notes: String::new(),
+        published_at: None,
+        asset_name: Some(asset_name),
+        asset_url: Some(asset_url),
+        asset_size: None,
+        checksum_url: Some(checksum_url),
     })
 }
 
@@ -221,6 +195,10 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
+fn release_tag(location: &str) -> Option<&str> {
+    location.rsplit('/').find(|part| !part.is_empty())
+}
+
 fn version_parts(version: &str) -> Vec<u64> {
     version
         .trim()
@@ -254,6 +232,19 @@ mod tests {
         assert!(!is_newer("1.0.0", "1.0.0"));
         assert!(!is_newer("0.9.9", "1.0.0"));
         assert!(is_newer("v1.10.0", "1.9.9"));
+    }
+
+    #[test]
+    fn reads_release_tag_from_redirect() {
+        assert_eq!(
+            release_tag("https://github.com/dezanix/FDMX/releases/tag/v1.1.0"),
+            Some("v1.1.0")
+        );
+        assert_eq!(
+            release_tag("https://github.com/dezanix/FDMX/releases/tag/v1.1.0/"),
+            Some("v1.1.0")
+        );
+        assert_eq!(release_tag(""), None);
     }
 
     #[test]
