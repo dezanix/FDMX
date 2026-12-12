@@ -3,7 +3,7 @@
   "name": "FDMX Download Manager",
   "short_name": "FDMX",
   "version": "1.0.0",
-  "description": "Send downloads and detected video/audio streams to FAHIM Download Manager. Developed by Fahim.",
+  "description": "Send downloads and detected video/audio streams to FAHIM Download Manager. Developed by MH Fahim.",
   "browser_specific_settings": {
     "gecko": {
       "id": "fdmx@fahim.dev",

@@ -751,7 +751,7 @@ export function SettingsPage() {
           <Sun size={12} className="ml-2" />
         </div>
         <span className="font-display text-[10px] font-semibold uppercase tracking-[0.18em] accent-text">
-          Developed by Fahim
+          Developed by MH Fahim
         </span>
       </div>
 

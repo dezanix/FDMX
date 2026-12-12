@@ -10,7 +10,7 @@ produced through the [SignPath Foundation](https://signpath.org/) program and
 - Repository: https://github.com/dezanix/FDMX
 - License: MIT, an OSI-approved license, for all project code
 - Download page: https://github.com/dezanix/FDMX/releases/latest
-- Maintainer: Md. Fahim (`@dezanix`) <contact.dezanix@gmail.com>
+- Maintainer: MH Fahim (`@dezanix`) <contact.dezanix@gmail.com>
 
 ## Signing provider
 
@@ -30,9 +30,9 @@ it is merged, and every signing request is approved manually.
 
 | Role | Member | Responsibilities |
 | --- | --- | --- |
-| Author / maintainer | Md. Fahim (`@dezanix`) | Writes and maintains FDMX, prepares releases |
-| Reviewer | Md. Fahim (`@dezanix`) | Reviews changes, including all outside contributions |
-| Approver | Md. Fahim (`@dezanix`) | Manually approves each signing request |
+| Author / maintainer | MH Fahim (`@dezanix`) | Writes and maintains FDMX, prepares releases |
+| Reviewer | MH Fahim (`@dezanix`) | Reviews changes, including all outside contributions |
+| Approver | MH Fahim (`@dezanix`) | Manually approves each signing request |
 
 Multi-factor authentication is enabled for the GitHub and SignPath accounts used
 for this project. If the team changes, this policy will be updated before the next

@@ -247,7 +247,7 @@ export function AboutPage() {
       </div>
 
       <div className="text-center text-[9.5px] text-subtle">
-        © {new Date().getFullYear()} FDMX · Developed by Fahim · Free to use
+        © {new Date().getFullYear()} FDMX · Developed by MH Fahim · Free to use
       </div>
     </div>
   );

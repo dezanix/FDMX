@@ -34,11 +34,11 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "publisher": "Fahim",
-    "copyright": "Developed by Fahim",
+"publisher": "MH Fahim",
+    "copyright": "Developed by MH Fahim",
     "externalBin": ["binaries/fdmx-nmh", "binaries/yt-dlp"],
     "shortDescription": "FAHIM Download Manager - a fast, private, free download manager",
-    "longDescription": "FDMX is a lightweight Windows download manager with multi-connection downloads, media detection (HLS/DASH), scheduling, integrity checks, browser integration and optional FFmpeg processing. Developed by Fahim.",
+    "longDescription": "FDMX is a lightweight Windows download manager with multi-connection downloads, media detection (HLS/DASH), scheduling, integrity checks, browser integration and optional FFmpeg processing. Developed by MH Fahim.",
     "category": "Utility",
     "icon": [
       "icons/32x32.png",

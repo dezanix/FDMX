@@ -45,7 +45,7 @@ function Splash() {
           Manager
         </div>
         <div className="mt-3 text-[9px] font-medium uppercase tracking-[0.3em] text-white/35">
-          Developed by Fahim
+          Developed by MH Fahim
         </div>
         <div className="mt-8 h-[2px] w-[180px] overflow-hidden rounded-full bg-white/10">
           <motion.div
