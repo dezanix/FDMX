@@ -17,22 +17,22 @@ FDMX downloads files with multiple connections, captures video and audio streams
 
 ## Why FDMX?
 
-The closest open-source alternatives are **AB Download Manager**, **Motrix** and **Free Download Manager (FDM)**. FDMX is aimed at a narrower job: fast file downloads **plus built-in stream and social-video capture**, with browser authentication passed through instead of leaving protected pages to fail.
+The usual comparison is **Internet Download Manager (IDM)**. Open-source alternatives include **AB Download Manager**, **Motrix** and **Free Download Manager (FDM)**. FDMX is aimed at a narrower job: fast file downloads **plus built-in torrent, stream and social-video capture**, with browser authentication passed through instead of leaving protected pages to fail.
 
-| | FDMX | AB Download Manager | Motrix | FDM |
+| | FDMX | IDM | AB Download Manager | FDM |
 | --- | --- | --- | --- | --- |
-| License | MIT | Apache-2.0 | MIT | Proprietary (legacy 3.9 is open source) |
-| Core / shell | Rust + Tauri (WebView2) | Kotlin / Compose | Electron + aria2 | Qt / C++ |
-| Platforms | Windows x64 | Windows, Linux, macOS, Android | Windows, macOS, Linux | Windows, macOS, Linux, Android |
+| License | MIT | Proprietary (trial) | Apache-2.0 | Proprietary (legacy 3.9 is open source) |
+| Core / shell | Rust + Tauri (WebView2) | Native Win32 / C++ | Kotlin / Compose | Qt / C++ |
+| Platforms | Windows x64 | Windows | Windows, Linux, macOS, Android | Windows, macOS, Linux, Android |
 | Multi-connection HTTP | Yes | Yes | Yes | Yes |
-| Built-in HLS/DASH | Yes | No | No | Add-on |
-| Built-in site video + stories | Yes (yt-dlp) | No | No (plugins possible) | Video add-on |
-| Browser cookies/headers for protected pages | Yes | URL handoff | URL handoff | URL handoff |
+| Built-in HLS/DASH | Yes | No (browser capture only) | No | Add-on |
+| Built-in site video + stories | Yes (yt-dlp) | Browser capture only; no Stories | No | Video add-on |
+| Browser cookies/headers for protected pages | Yes | Browser integration | URL handoff | URL handoff |
 | Proxy | Yes (HTTP/SOCKS) | Yes | Yes | Yes |
-| BitTorrent / magnet | Yes | No | Yes | Yes |
+| BitTorrent / magnet | Yes | No | No | Yes |
 | Account required | No | No | No | No |
 
-**The trade-off is deliberate:** FDMX is Windows-only. If you need macOS/Linux, Motrix or AB Download Manager are better fits. If you want a small Windows-first downloader that also handles torrents, browser media and login walls, FDMX is built for that.
+**The trade-off is deliberate:** FDMX is Windows-only and its browser integration is newer than IDM's. If you need a long-established proprietary downloader with the widest site compatibility, IDM is the mainstream pick; if you need macOS/Linux, AB Download Manager or Motrix are better fits. If you want a small Windows-first downloader that also handles torrents, browser media and login walls, FDMX is built for that.
 
 ## Highlights
 
