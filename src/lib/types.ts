@@ -1,12 +1,13 @@
 export type DownloadStatus =
   | "queued"
   | "downloading"
+  | "seeding"
   | "paused"
   | "completed"
   | "failed"
   | "cancelled";
 
-export type DownloadKind = "http" | "hls" | "dash" | "site";
+export type DownloadKind = "http" | "hls" | "dash" | "site" | "torrent";
 
 export interface Download {
   id: string;
@@ -81,6 +82,22 @@ export interface AddDownloadRequest {
   sourcePage?: string;
   format?: string;
   audioOnly?: boolean;
+  torrentData?: string;
+  torrentName?: string;
+}
+
+export interface TorrentFile {
+  index: number;
+  name: string;
+  length: number;
+  downloaded: number;
+  selected: boolean;
+}
+
+export interface TorrentFileChoice {
+  name: string;
+  size: number;
+  data: string;
 }
 
 export interface ActiveProgress {
@@ -94,6 +111,13 @@ export interface ActiveProgress {
   eta: number | null;
   segmentsDone: number;
   segmentsTotal: number;
+  uploaded: number;
+  uploadSpeed: number;
+  peers: number;
+  seeders: number;
+  ratio: number;
+  torrent: boolean;
+  seeding: boolean;
 }
 
 export interface ProgressBatch {
@@ -229,6 +253,11 @@ export interface Settings {
   notifications: NotificationSettings;
   traySpeed: boolean;
   autoRemux: boolean;
+  torrentSeedAfterComplete: boolean;
+  torrentSeedRatio: number;
+  torrentPort: number;
+  torrentUpnp: boolean;
+  torrentPeerLimit: number;
   extensionIds: string[];
   confirmOnExit: boolean;
 }

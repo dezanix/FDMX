@@ -328,7 +328,7 @@ impl Db {
     pub fn find_active_by_url(&self, url: &str) -> Result<Option<Download>> {
         let conn = self.conn.lock();
         let sql = format!(
-            "SELECT {DOWNLOAD_COLUMNS} FROM downloads WHERE url = ?1 AND status IN ('queued','downloading','paused') ORDER BY created_at DESC LIMIT 1"
+            "SELECT {DOWNLOAD_COLUMNS} FROM downloads WHERE url = ?1 AND status IN ('queued','downloading','seeding','paused') ORDER BY created_at DESC LIMIT 1"
         );
         let dl = conn
             .query_row(&sql, params![url], Self::row_to_download)
@@ -346,7 +346,7 @@ impl Db {
         let mut args: Vec<String> = Vec::new();
         if let Some(s) = status {
             if s == "active" {
-                sql.push_str(" AND status IN ('queued','downloading','paused')");
+                sql.push_str(" AND status IN ('queued','downloading','seeding','paused')");
             } else {
                 sql.push_str(" AND status = ?");
                 args.push(s.to_string());
@@ -356,7 +356,7 @@ impl Db {
             sql.push_str(" AND category = ?");
             args.push(c.to_string());
         }
-        sql.push_str(" ORDER BY CASE status WHEN 'downloading' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 WHEN 'failed' THEN 3 ELSE 4 END, priority DESC, created_at DESC");
+        sql.push_str(" ORDER BY CASE status WHEN 'downloading' THEN 0 WHEN 'seeding' THEN 1 WHEN 'queued' THEN 2 WHEN 'paused' THEN 3 WHEN 'failed' THEN 4 ELSE 5 END, priority DESC, created_at DESC");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
             .query_map(
@@ -432,7 +432,7 @@ impl Db {
     pub fn mark_interrupted(&self, resume: bool) -> Result<Vec<Download>> {
         let conn = self.conn.lock();
         conn.execute(
-            "UPDATE downloads SET status = ?1, active_connections = 0, updated_at = ?2 WHERE status = 'downloading'",
+            "UPDATE downloads SET status = ?1, active_connections = 0, updated_at = ?2 WHERE status IN ('downloading','seeding')",
             params![
                 if resume { "queued" } else { "paused" },
                 crate::util::now_rfc3339()
@@ -561,7 +561,7 @@ impl Db {
             |r| r.get(0),
         )?;
         let active: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM downloads WHERE status IN ('queued','downloading','paused')",
+            "SELECT COUNT(*) FROM downloads WHERE status IN ('queued','downloading','seeding','paused')",
             [],
             |r| r.get(0),
         )?;
@@ -902,12 +902,16 @@ mod tests {
             .unwrap();
         db.save_download(&sample("c", DownloadStatus::Downloading))
             .unwrap();
+        db.save_download(&sample("d", DownloadStatus::Seeding))
+            .unwrap();
         let interrupted = db.mark_interrupted(true).unwrap();
-        assert_eq!(interrupted.len(), 2);
+        assert_eq!(interrupted.len(), 3);
         let a = db.get_download("a").unwrap().unwrap();
         assert_eq!(a.status, DownloadStatus::Queued);
         let b = db.get_download("b").unwrap().unwrap();
         assert_eq!(b.status, DownloadStatus::Completed);
+        let d = db.get_download("d").unwrap().unwrap();
+        assert_eq!(d.status, DownloadStatus::Queued);
     }
 
     #[test]

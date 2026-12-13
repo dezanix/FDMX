@@ -80,6 +80,8 @@ export function statusLabel(status: string): string {
   switch (status) {
     case "downloading":
       return "Downloading";
+    case "seeding":
+      return "Seeding";
     case "queued":
       return "Queued";
     case "paused":
@@ -99,6 +101,8 @@ export function statusTone(status: string): string {
   switch (status) {
     case "downloading":
       return "text-sky-300 bg-sky-400/10 border-sky-400/20";
+    case "seeding":
+      return "text-violet-300 bg-violet-400/10 border-violet-400/20";
     case "queued":
       return "text-amber-300 bg-amber-400/10 border-amber-400/20";
     case "paused":

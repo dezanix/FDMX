@@ -7,8 +7,6 @@
 
 FDMX downloads files with multiple connections, captures video and audio streams, hands login-protected pages the browser's cookies and headers, schedules transfers, verifies integrity and stays out of your way. **Developed by MH Fahim.** Free, local and private: no accounts, no ads, no telemetry, no cloud.
 
-**Code signing:** FDMX is preparing an application to [SignPath Foundation](https://signpath.org/) for free open-source signing; until approval, builds are unsigned. The project's [code signing policy](docs/CODE_SIGNING_POLICY.md) and [privacy policy](docs/PRIVACY.md) are published in this repository.
-
 ## Screenshots
 
 ![FDMX overview](docs/screenshots/overview.png)
@@ -31,14 +29,15 @@ The closest open-source alternatives are **AB Download Manager**, **Motrix** and
 | Built-in site video + stories | Yes (yt-dlp) | No | No (plugins possible) | Video add-on |
 | Browser cookies/headers for protected pages | Yes | URL handoff | URL handoff | URL handoff |
 | Proxy | Yes (HTTP/SOCKS) | Yes | Yes | Yes |
-| BitTorrent / magnet | No | No | Yes | Yes |
+| BitTorrent / magnet | Yes | No | Yes | Yes |
 | Account required | No | No | No | No |
 
-**The trade-off is deliberate:** FDMX does not do BitTorrent and is Windows-only. If you need torrents or macOS/Linux, Motrix or AB Download Manager are better fits. If you want a small Windows-first downloader that also handles browser media and login walls, FDMX is built for that.
+**The trade-off is deliberate:** FDMX is Windows-only. If you need macOS/Linux, Motrix or AB Download Manager are better fits. If you want a small Windows-first downloader that also handles torrents, browser media and login walls, FDMX is built for that.
 
 ## Highlights
 
 - Multi-connection, resumable HTTP/HTTPS downloads with segment persistence in SQLite.
+- Native BitTorrent and magnet downloads through librqbit, including file selection, peer/seed reporting, optional seeding and ratio targets.
 - Real speed, ETA, peak and per-download connection reporting.
 - Queue with priorities, global and per-download speed limits, pause/resume/cancel/retry.
 - HLS (`.m3u8`) and DASH (`.mpd`) detection and download, with clear refusal of encrypted/DRM streams.
@@ -65,8 +64,7 @@ The closest open-source alternatives are **AB Download Manager**, **Motrix** and
 | Proxy | **Yes** — `http://` or `socks5://` in Settings → Network |
 | Clipboard monitoring | **Optional** — Settings → Downloads; off by default for privacy |
 | Auto-update | **Update check + verified installer** — silent install is not enabled |
-| Code signing | **SignPath Foundation application not yet submitted** — policy in [docs/CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md) |
-| BitTorrent / magnet | **Not supported** |
+| BitTorrent / magnet | **Yes** — magnet links, `.torrent` files, file selection and optional seeding |
 | Cross-platform desktop | **Windows x64 only** |
 
 ## Stack
@@ -74,7 +72,7 @@ The closest open-source alternatives are **AB Download Manager**, **Motrix** and
 | Layer | Technology |
 | --- | --- |
 | Desktop shell | Tauri 2 (Rust) |
-| Download engine | Rust, Tokio, reqwest, rusqlite |
+| Download engine | Rust, Tokio, reqwest, rusqlite, librqbit |
 | UI | React 18 + TypeScript + Vite + Tailwind |
 | State | Zustand |
 | Storage | SQLite (WAL), DPAPI-encrypted credentials on Windows |
@@ -89,8 +87,8 @@ crates/fdmx-nmh       Native messaging host + registration command
 src-tauri             Tauri shell: commands, tray, events, named-pipe bridge
 src                   React application
 extension             Chrome/Edge and Firefox extensions + build script
-scripts               Sidecar, registration, portable-build and signing helpers
-docs                  Install, build, signing, extension and architecture guides
+scripts               Sidecar, registration and portable-build helpers
+docs                  Install, build, extension and architecture guides
 ```
 
 ## Quick start (development)
@@ -155,8 +153,6 @@ The engine was also verified end-to-end through the app's named pipe: an 8 MB ra
 
 - [Install and first run](docs/INSTALL.md)
 - [Build from source](docs/BUILD.md)
-- [Code signing policy](docs/CODE_SIGNING_POLICY.md)
-- [Windows signing setup](docs/SIGNING.md)
 - [Privacy policy](docs/PRIVACY.md)
 - [Browser extension setup](docs/EXTENSION_SETUP.md)
 - [Architecture and protocols](docs/ARCHITECTURE.md)

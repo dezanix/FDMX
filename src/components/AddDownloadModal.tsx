@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Clipboard,
   Download,
+  FileUp,
   FolderOpen,
   Gauge,
   Loader2,
@@ -15,6 +16,7 @@ import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/api";
 import { useApp } from "../lib/store";
 import { clamp, parseSpeedInput } from "../lib/format";
+import type { TorrentFileChoice } from "../lib/types";
 import { Modal, Toggle } from "./UI";
 
 const BUILTIN_CATEGORIES = ["Videos", "Music", "Images", "Documents", "Software", "Archives", "Other"];
@@ -49,6 +51,7 @@ export function AddDownloadModal() {
   const [password, setPassword] = useState("");
   const [checksumAlgorithm, setChecksumAlgorithm] = useState("");
   const [checksumExpected, setChecksumExpected] = useState("");
+  const [torrentFile, setTorrentFile] = useState<TorrentFileChoice | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,6 +73,7 @@ export function AddDownloadModal() {
     setPassword("");
     setChecksumAlgorithm("");
     setChecksumExpected("");
+    setTorrentFile(null);
     setError(null);
     setBusy(false);
   }, [open, prefill, settings]);
@@ -83,6 +87,7 @@ export function AddDownloadModal() {
     [urls],
   );
   const multiple = parsed.length > 1;
+  const hasInput = parsed.length > 0 || torrentFile !== null;
   const categoryNames = useMemo(() => {
     const names = new Set(BUILTIN_CATEGORIES);
     for (const c of categories) names.add(c.name);
@@ -108,6 +113,18 @@ export function AddDownloadModal() {
       if (dir) setDirectory(dir);
     } catch (e) {
       toast("Could not open folder picker", String(e), "error");
+    }
+  };
+
+  const pickTorrent = async () => {
+    try {
+      const file = await api.chooseTorrentFile();
+      if (!file) return;
+      setTorrentFile(file);
+      setUrls("");
+      setError(null);
+    } catch (e) {
+      toast("Could not open the torrent file", String(e), "error");
     }
   };
 
@@ -145,21 +162,35 @@ export function AddDownloadModal() {
   };
 
   const submit = async () => {
-    if (parsed.length === 0) {
-      setError("Enter at least one download URL.");
+    if (parsed.length === 0 && !torrentFile) {
+      setError("Enter a download URL or choose a .torrent file.");
       return;
     }
-    const invalid = parsed.find((u) => !/^https?:\/\//i.test(u));
+    const invalid = parsed.find((u) => !/^(https?:\/\/|magnet:)/i.test(u));
     if (invalid) {
-      setError(`Only HTTP and HTTPS links are supported: ${invalid.slice(0, 80)}`);
+      setError(`Only HTTP, HTTPS and magnet links are supported: ${invalid.slice(0, 80)}`);
       return;
     }
     setBusy(true);
     setError(null);
     try {
       const limit = speedLimit ? parseSpeedInput(speedLimit) : null;
-      if (!multiple) {
-        if (settings?.askVideoQuality && (await api.isSitePage(parsed[0]))) {
+      if (torrentFile) {
+        await api.addDownload({
+          url: "",
+          torrentData: torrentFile.data,
+          torrentName: torrentFile.name,
+          kind: "torrent",
+          directory: directory || undefined,
+          category: category === "Auto" ? undefined : category,
+          priority,
+          speedLimit: limit ?? undefined,
+          startNow,
+        });
+        toast("Torrent added", torrentFile.name, "success");
+      } else if (!multiple) {
+        const magnet = /^magnet:/i.test(parsed[0]);
+        if (!magnet && settings?.askVideoQuality && (await api.isSitePage(parsed[0]))) {
           setAddOpen(false);
           openMedia({
             url: parsed[0],
@@ -183,6 +214,7 @@ export function AddDownloadModal() {
           connections,
           speedLimit: limit ?? undefined,
           startNow,
+          kind: magnet ? "torrent" : undefined,
           referer: referer || undefined,
           userAgent: userAgent || undefined,
           cookies: cookies || undefined,
@@ -222,18 +254,22 @@ export function AddDownloadModal() {
       footer={
         <>
           <div className="mr-auto flex items-center gap-2 text-[11px] text-subtle">
-            {parsed.length > 0 && (
-              <span>
-                {parsed.length} link{parsed.length === 1 ? "" : "s"} ready
-              </span>
+            {torrentFile ? (
+              <span className="truncate">Torrent: {torrentFile.name}</span>
+            ) : (
+              parsed.length > 0 && (
+                <span>
+                  {parsed.length} link{parsed.length === 1 ? "" : "s"} ready
+                </span>
+              )
             )}
           </div>
           <button className="btn btn-ghost" onClick={close}>
             Cancel
           </button>
-          <button className="btn btn-primary" onClick={() => void submit()} disabled={busy || parsed.length === 0}>
+          <button className="btn btn-primary" onClick={() => void submit()} disabled={busy || !hasInput}>
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-            {multiple ? `Add ${parsed.length} downloads` : "Start download"}
+            {multiple ? `Add ${parsed.length} downloads` : torrentFile ? "Start torrent" : "Start download"}
           </button>
         </>
       }
@@ -246,7 +282,10 @@ export function AddDownloadModal() {
               <button className="btn h-6 px-2 text-[10px]" onClick={() => void paste()} type="button">
                 <Clipboard size={11} /> Paste
               </button>
-              {parsed.length === 1 && (
+              <button className="btn h-6 px-2 text-[10px]" onClick={() => void pickTorrent()} type="button">
+                <FileUp size={11} /> .torrent
+              </button>
+              {parsed.length === 1 && !/^magnet:/i.test(parsed[0]) && (
                 <button className="btn h-6 px-2 text-[10px]" onClick={inspectQuality} type="button">
                   <ScanSearch size={11} /> Choose media quality
                 </button>
@@ -255,15 +294,28 @@ export function AddDownloadModal() {
           </div>
           <textarea
             className="textarea min-h-[88px] resize-y font-mono text-[11.5px] leading-relaxed"
-            placeholder={"https://example.com/file.zip\nhttps://example.com/video.mp4\nhttps://www.youtube.com/watch?v=..."}
+            placeholder={"https://example.com/file.zip\nmagnet:?xt=urn:btih:...\nhttps://www.youtube.com/watch?v=..."}
             value={urls}
             onChange={(e) => {
               setUrls(e.target.value);
+              setTorrentFile(null);
               setError(null);
             }}
             autoFocus
             spellCheck={false}
           />
+          {torrentFile && (
+            <div className="mt-1.5 flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-1.5 text-[11px]">
+              <span className="truncate text-muted">{torrentFile.name}</span>
+              <button
+                className="ml-2 shrink-0 text-subtle hover:text-[var(--text)]"
+                onClick={() => setTorrentFile(null)}
+                type="button"
+              >
+                Remove
+              </button>
+            </div>
+          )}
           {error && (
             <div className="mt-1.5 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
               {error}

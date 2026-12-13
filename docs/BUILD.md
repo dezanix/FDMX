@@ -85,23 +85,6 @@ powershell -ExecutionPolicy Bypass -File scripts/build-portable.ps1
 
 Produces `target/portable/FDMX-portable.zip` containing the executable, the browser bridge and `yt-dlp.exe`. WebView2 must be installed on the target machine.
 
-## Code signing (optional, Authenticode)
-
-Unsigned builds work but Windows SmartScreen may warn. To remove that warning you need a trusted Authenticode certificate; a self-signed certificate does not help public users. Sign after building:
-
-```powershell
-$env:FDMX_SIGN_THUMBPRINT = "0123456789ABCDEF0123456789ABCDEF01234567"
-
-powershell -ExecutionPolicy Bypass -File scripts/sign-windows.ps1 `
-  target/release/bundle/nsis/FDMX_1.1.1_x64-setup.exe `
-  target/release/bundle/msi/FDMX_1.1.1_x64_en-US.msi `
-  target/release/fdmx-desktop.exe
-```
-
-Or use `FDMX_SIGN_PFX` / `FDMX_SIGN_PFX_PASSWORD`. Re-generate `SHA256SUMS.txt` after signing. See [SIGNING.md](SIGNING.md) for certificate options, CI setup and verification. Never commit signing keys or PFX files.
-
-`TAURI_SIGNING_PRIVATE_KEY` is for the Tauri updater format, not Authenticode; FDMX's built-in update checker verifies release SHA-256 checksums instead.
-
 ## Clean build
 
 ```powershell

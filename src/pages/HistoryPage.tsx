@@ -9,6 +9,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Trash2,
+  Upload,
   XCircle,
   XOctagon,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { EmptyState, PageHeader } from "../components/UI";
 const EVENT_META: Record<string, { label: string; icon: React.ReactNode; tone: string }> = {
   added: { label: "Added", icon: <Plus size={12} />, tone: "text-sky-300 bg-sky-400/10 border-sky-400/20" },
   started: { label: "Started", icon: <Download size={12} />, tone: "text-sky-300 bg-sky-400/10 border-sky-400/20" },
+  seeding: { label: "Seeding", icon: <Upload size={12} />, tone: "text-violet-300 bg-violet-400/10 border-violet-400/20" },
   completed: { label: "Completed", icon: <CheckCircle2 size={12} />, tone: "text-emerald-300 bg-emerald-400/10 border-emerald-400/20" },
   paused: { label: "Paused", icon: <Pause size={12} />, tone: "text-amber-300 bg-amber-400/10 border-amber-400/20" },
   resumed: { label: "Resumed", icon: <Play size={12} />, tone: "text-sky-300 bg-sky-400/10 border-sky-400/20" },

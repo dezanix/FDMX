@@ -8,7 +8,8 @@ use fdmx_core::engine::http::RequestContext;
 use fdmx_core::engine::site;
 use fdmx_core::{
     util, AddDownloadRequest, Category, Db, DetectedMedia, Download, Engine, EngineConfig,
-    EngineEvent, HistoryEvent, MediaProbe, SchedulerTask, Settings, SystemInfo, VERSION,
+    EngineEvent, HistoryEvent, MediaProbe, SchedulerTask, Settings, SystemInfo, TorrentFileEntry,
+    VERSION,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,60 @@ fn get_download(state: State<AppState>, id: String) -> Result<Option<Download>, 
 #[tauri::command]
 fn add_download(state: State<AppState>, req: AddDownloadRequest) -> Result<Download, String> {
     state.engine.add_download(req).map_err(err)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TorrentFileChoice {
+    name: String,
+    size: usize,
+    data: String,
+}
+
+#[tauri::command]
+async fn choose_torrent_file(app: AppHandle) -> Result<Option<TorrentFileChoice>, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .add_filter("Torrent", &["torrent"])
+        .pick_file(move |file| {
+            let _ = tx.send(file);
+        });
+    let Some(file) = rx.await.map_err(err)? else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(err)?;
+    let metadata = tokio::fs::metadata(&path).await.map_err(err)?;
+    if metadata.len() > fdmx_core::engine::torrent::MAX_TORRENT_FILE_BYTES as u64 {
+        return Err("the torrent file is too large (maximum 16 MB)".into());
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(err)?;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("download.torrent")
+        .to_string();
+    Ok(Some(TorrentFileChoice {
+        name,
+        size: bytes.len(),
+        data: STANDARD.encode(bytes),
+    }))
+}
+
+#[tauri::command]
+fn get_torrent_files(state: State<AppState>, id: String) -> Result<Vec<TorrentFileEntry>, String> {
+    state.engine.torrent_files(&id).map_err(err)
+}
+
+#[tauri::command]
+async fn set_torrent_files(
+    state: State<'_, AppState>,
+    id: String,
+    indices: Vec<usize>,
+) -> Result<Download, String> {
+    let engine = state.engine.clone();
+    engine.set_torrent_files(&id, &indices).await.map_err(err)
 }
 
 #[tauri::command]
@@ -1178,6 +1233,9 @@ fn main() {
             get_download,
             add_download,
             add_download_urls,
+            choose_torrent_file,
+            get_torrent_files,
+            set_torrent_files,
             pause_download,
             resume_download,
             cancel_download,

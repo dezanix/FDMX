@@ -8,7 +8,7 @@
 
 ## Installer
 
-1. Run `FDMX_1.1.1_x64-setup.exe` (NSIS) or the `.msi` package from `target/release/bundle/`.
+1. Run `FDMX_1.2.0_x64-setup.exe` (NSIS) or the `.msi` package from `target/release/bundle/`.
 2. The installer is per-user by default, so it does not require administrator rights.
 3. Launch **FAHIM Download Manager** from the Start menu.
 

@@ -10,6 +10,8 @@ import type {
   SchedulerTask,
   Settings,
   SystemInfo,
+  TorrentFile,
+  TorrentFileChoice,
   UpdateInfo,
 } from "./types";
 
@@ -21,6 +23,10 @@ export const api = {
   addDownload: (req: AddDownloadRequest) => invoke<Download>("add_download", { req }),
   addUrls: (urls: string[], directory?: string, startNow?: boolean) =>
     invoke<{ added: number; errors: string[] }>("add_download_urls", { urls, directory, startNow }),
+  chooseTorrentFile: () => invoke<TorrentFileChoice | null>("choose_torrent_file"),
+  torrentFiles: (id: string) => invoke<TorrentFile[]>("get_torrent_files", { id }),
+  setTorrentFiles: (id: string, indices: number[]) =>
+    invoke<Download>("set_torrent_files", { id, indices }),
   pause: (id: string) => invoke<void>("pause_download", { id }),
   resume: (id: string) => invoke<void>("resume_download", { id }),
   cancel: (id: string) => invoke<void>("cancel_download", { id }),

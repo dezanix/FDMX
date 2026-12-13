@@ -8,13 +8,16 @@ use crate::engine::segmented::{
     self, plan_segments, TransferContext, INTENT_CANCEL, INTENT_PAUSE, INTENT_RUN,
 };
 use crate::engine::site::{self, YtDlp};
+use crate::engine::torrent;
 use crate::error::{Error, Result};
 use crate::media;
 use crate::models::*;
 use crate::speed::{RateLimiter, SpeedMeter};
 use crate::util;
+use librqbit::api::TorrentIdOrHash;
+use librqbit::ManagedTorrent;
 use parking_lot::{Mutex, RwLock};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -80,6 +83,10 @@ pub struct Engine {
     global: Arc<RateLimiter>,
     inner: Mutex<Inner>,
     detected: Mutex<HashMap<String, DetectedMedia>>,
+    torrent_session: tokio::sync::OnceCell<Arc<librqbit::Session>>,
+    torrents: Mutex<HashMap<String, Arc<ManagedTorrent>>>,
+    torrent_progress: Mutex<HashMap<String, ActiveProgress>>,
+    torrent_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     cfg: EngineConfig,
     ffmpeg_cache: Mutex<Option<Option<Ffmpeg>>>,
     ytdlp_cache: Mutex<Option<Option<YtDlp>>>,
@@ -108,6 +115,10 @@ impl Engine {
                 speed_history: VecDeque::new(),
             }),
             detected: Mutex::new(HashMap::new()),
+            torrent_session: tokio::sync::OnceCell::new(),
+            torrents: Mutex::new(HashMap::new()),
+            torrent_progress: Mutex::new(HashMap::new()),
+            torrent_locks: Mutex::new(HashMap::new()),
             cfg,
             ffmpeg_cache: Mutex::new(None),
             ytdlp_cache: Mutex::new(None),
@@ -165,6 +176,9 @@ impl Engine {
         self.db
             .set_settings(&serde_json::to_string(&settings).unwrap_or_default())?;
         self.global.set_rate(settings.global_speed_limit);
+        if let Some(session) = self.torrent_session.get() {
+            torrent::update_session_limits(session, &settings);
+        }
         *self.client.write() = client;
         *self.settings.write() = settings.clone();
         self.notify.notify_waiters();
@@ -173,16 +187,19 @@ impl Engine {
 
     pub fn add_download(&self, req: AddDownloadRequest) -> Result<Download> {
         let settings = self.settings();
+        let torrent_data = req
+            .torrent_data
+            .as_deref()
+            .map(str::trim)
+            .filter(|data| !data.is_empty())
+            .map(str::to_string);
+        let magnet = req.url.trim().starts_with("magnet:");
+        if let Some(data) = &torrent_data {
+            torrent::validate_torrent_base64(data)?;
+        }
         let mut url = req.url.trim().to_string();
-        if url.is_empty() {
+        if url.is_empty() && torrent_data.is_none() {
             return Err(Error::Message("a URL is required".into()));
-        }
-        if !url.contains("://") {
-            url = format!("https://{url}");
-        }
-        let parsed = url::Url::parse(&url).map_err(|_| Error::InvalidUrl(url.clone()))?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(Error::InvalidUrl(url.clone()));
         }
         let custom_filename = req
             .filename
@@ -191,6 +208,9 @@ impl Engine {
             .unwrap_or(false);
         let requested_kind = req.kind.as_deref().unwrap_or("");
         let mut kind = DownloadKind::parse(requested_kind);
+        if magnet || torrent_data.is_some() {
+            kind = DownloadKind::Torrent;
+        }
         let site_audio = req.audio_only.unwrap_or(false);
         if matches!(kind, DownloadKind::Http)
             && requested_kind.is_empty()
@@ -198,14 +218,69 @@ impl Engine {
         {
             kind = DownloadKind::Site;
         }
-        if matches!(kind, DownloadKind::Http) && !req.allow_duplicate.unwrap_or(false) {
-            if self.db.find_active_by_url(&url)?.is_some() {
-                return Err(Error::Duplicate);
+        let source_kind = if magnet {
+            "magnet"
+        } else if torrent_data.is_some() {
+            "file"
+        } else {
+            "url"
+        };
+        if kind == DownloadKind::Torrent {
+            if source_kind == "url" {
+                if !url.contains("://") {
+                    url = format!("https://{url}");
+                }
+                let parsed = url::Url::parse(&url).map_err(|_| Error::InvalidUrl(url.clone()))?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err(Error::InvalidUrl(url.clone()));
+                }
+            } else if url.is_empty() {
+                let name = req
+                    .torrent_name
+                    .clone()
+                    .or_else(|| req.title.clone())
+                    .unwrap_or_else(|| "torrent".into());
+                url = format!("torrent://{}", util::sanitize_filename(&name));
             }
+        } else {
+            if !url.contains("://") {
+                url = format!("https://{url}");
+            }
+            let parsed = url::Url::parse(&url).map_err(|_| Error::InvalidUrl(url.clone()))?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return Err(Error::InvalidUrl(url.clone()));
+            }
+        }
+        if !matches!(kind, DownloadKind::Torrent)
+            && matches!(kind, DownloadKind::Http)
+            && !req.allow_duplicate.unwrap_or(false)
+            && self.db.find_active_by_url(&url)?.is_some()
+        {
+            return Err(Error::Duplicate);
+        }
+        if kind == DownloadKind::Torrent
+            && source_kind != "file"
+            && !req.allow_duplicate.unwrap_or(false)
+            && self.db.find_active_by_url(&url)?.is_some()
+        {
+            return Err(Error::Duplicate);
         }
 
         let mut filename = if custom_filename {
             util::sanitize_filename(req.filename.as_deref().unwrap())
+        } else if kind == DownloadKind::Torrent {
+            let name = req
+                .torrent_name
+                .clone()
+                .or_else(|| torrent::magnet_name(&url))
+                .or_else(|| req.title.clone())
+                .unwrap_or_else(|| "torrent".into());
+            let name = util::sanitize_filename(&name);
+            if name.is_empty() {
+                "torrent".into()
+            } else {
+                name
+            }
         } else if matches!(
             kind,
             DownloadKind::Hls | DownloadKind::Dash | DownloadKind::Site
@@ -228,7 +303,7 @@ impl Engine {
         } else {
             util::filename_from_url(&url)
         };
-        if Path::new(&filename).extension().is_none() {
+        if kind != DownloadKind::Torrent && Path::new(&filename).extension().is_none() {
             filename = format!("{filename}.bin");
         }
 
@@ -248,14 +323,21 @@ impl Engine {
         let extension = util::extension_of(&filename);
         let category = if let Some(c) = req.category.filter(|c| !c.trim().is_empty()) {
             c
+        } else if kind == DownloadKind::Torrent {
+            "Other".to_string()
         } else if settings.auto_categorize {
             util::categorize(&extension, &self.custom_category_extensions())
         } else {
             "Other".to_string()
         };
 
-        let final_path = util::unique_path(&dir_path, &filename);
-        let temp_path = PathBuf::from(format!("{}.fdmxpart", final_path.display()));
+        let (final_path, temp_path) = if kind == DownloadKind::Torrent {
+            (None, None)
+        } else {
+            let final_path = util::unique_path(&dir_path, &filename);
+            let temp_path = PathBuf::from(format!("{}.fdmxpart", final_path.display()));
+            (Some(final_path), Some(temp_path))
+        };
 
         let cookies_enc = req.cookies.as_deref().map(crate::secret::protect);
         let password_enc = req.password.as_deref().map(crate::secret::protect);
@@ -264,7 +346,7 @@ impl Engine {
                 .unwrap_or(serde_json::Value::Null)
         });
 
-        let meta = serde_json::json!({
+        let mut meta = serde_json::json!({
             "customFilename": custom_filename,
             "headers": headers_json,
             "cookiesEnc": cookies_enc,
@@ -281,6 +363,15 @@ impl Engine {
             "siteFormat": req.format,
             "siteAudioOnly": site_audio,
         });
+        if kind == DownloadKind::Torrent {
+            let source = torrent_data.clone().unwrap_or_else(|| url.clone());
+            if let Some(object) = meta.as_object_mut() {
+                object.insert(
+                    "torrent".into(),
+                    torrent::build_source_meta(source_kind, &source, Some(&filename)),
+                );
+            }
+        }
 
         let now = util::now_rfc3339();
         let dl = Download {
@@ -289,8 +380,8 @@ impl Engine {
             final_url: None,
             filename,
             directory,
-            file_path: Some(final_path.to_string_lossy().to_string()),
-            temp_path: Some(temp_path.to_string_lossy().to_string()),
+            file_path: final_path.map(|path| path.to_string_lossy().to_string()),
+            temp_path: temp_path.map(|path| path.to_string_lossy().to_string()),
             category,
             kind,
             status: if req.start_now == Some(false) {
@@ -300,11 +391,14 @@ impl Engine {
             },
             total_bytes: 0,
             downloaded_bytes: 0,
-            resumable: false,
-            connections: req
-                .connections
-                .unwrap_or(settings.max_connections)
-                .clamp(1, 32),
+            resumable: kind == DownloadKind::Torrent,
+            connections: if kind == DownloadKind::Torrent {
+                0
+            } else {
+                req.connections
+                    .unwrap_or(settings.max_connections)
+                    .clamp(1, 32)
+            },
             active_connections: 0,
             priority: req.priority.unwrap_or(settings.default_priority),
             speed_limit: req.speed_limit.filter(|v| *v > 0),
@@ -374,6 +468,382 @@ impl Engine {
         self.add_download(req)
     }
 
+    async fn torrent_session(&self) -> Result<Arc<librqbit::Session>> {
+        let settings = self.settings();
+        self.torrent_session
+            .get_or_try_init(|| async {
+                let directory = PathBuf::from(&settings.download_dir);
+                util::ensure_dir(&directory)?;
+                librqbit::Session::new_with_opts(directory, torrent::session_options(&settings))
+                    .await
+                    .map_err(|error| {
+                        Error::Message(format!("could not start the torrent engine: {error}"))
+                    })
+            })
+            .await
+            .cloned()
+    }
+
+    fn torrent_lock(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.torrent_locks
+            .lock()
+            .entry(id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    fn torrent_running(&self) -> usize {
+        self.torrent_progress
+            .lock()
+            .values()
+            .filter(|progress| !progress.seeding)
+            .count()
+    }
+
+    pub fn torrent_files(&self, id: &str) -> Result<Vec<TorrentFileEntry>> {
+        let handle = self
+            .torrents
+            .lock()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Error::Message("this torrent is not active".into()))?;
+        torrent::files(&handle)
+    }
+
+    pub async fn set_torrent_files(&self, id: &str, selected: &[usize]) -> Result<Download> {
+        let session = self.torrent_session().await?;
+        let handle = self
+            .torrents
+            .lock()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Error::Message("this torrent is not active".into()))?;
+        let files = torrent::files(&handle)?;
+        let selected: HashSet<usize> = selected
+            .iter()
+            .copied()
+            .filter(|index| *index < files.len())
+            .collect();
+        if selected.is_empty() {
+            return Err(Error::Message("select at least one file".into()));
+        }
+        session
+            .update_only_files(&handle, &selected)
+            .await
+            .map_err(|error| Error::Message(format!("could not update torrent files: {error}")))?;
+        let mut dl = self.db.get_download(id)?.ok_or(Error::NotFound)?;
+        let mut meta_files = files;
+        for file in &mut meta_files {
+            file.selected = selected.contains(&file.index);
+        }
+        if let Some(meta) = dl.meta.as_mut().and_then(|meta| meta.get_mut("torrent")) {
+            if let Some(object) = meta.as_object_mut() {
+                object.insert(
+                    "files".into(),
+                    serde_json::to_value(&meta_files).unwrap_or(serde_json::Value::Null),
+                );
+            }
+        }
+        dl.updated_at = util::now_rfc3339();
+        self.db.save_download(&dl)?;
+        self.emit_changed(&dl);
+        Ok(dl)
+    }
+
+    fn start_torrent_task(self: &Arc<Self>, mut dl: Download) {
+        let settings = self.settings();
+        let was_new = dl.started_at.is_none();
+        dl.status = DownloadStatus::Downloading;
+        dl.active_connections = 0;
+        dl.updated_at = util::now_rfc3339();
+        if was_new {
+            dl.started_at = Some(dl.updated_at.clone());
+        }
+        if let Err(error) = self.db.save_download(&dl) {
+            tracing::warn!("failed to persist torrent start: {error}");
+        }
+        let _ = self.db.log_event(Some(&dl.id), "started", None);
+        self.torrent_progress.lock().insert(
+            dl.id.clone(),
+            ActiveProgress {
+                id: dl.id.clone(),
+                downloaded: dl.downloaded_bytes,
+                total: dl.total_bytes,
+                speed: 0.0,
+                average: 0.0,
+                peak: dl.peak_speed as f64,
+                connections: 0,
+                eta: None,
+                segments_done: 0,
+                segments_total: 0,
+                uploaded: 0,
+                upload_speed: 0.0,
+                peers: 0,
+                seeders: 0,
+                ratio: 0.0,
+                torrent: true,
+                seeding: false,
+            },
+        );
+        self.emit_changed(&dl);
+        if was_new && settings.notifications.enabled && settings.notifications.on_started {
+            self.send_notification("started", "Download started".into(), dl.filename.clone());
+        }
+        let engine = self.clone();
+        tokio::spawn(async move {
+            let result = engine.load_torrent(&mut dl).await;
+            if let Err(error) = result {
+                engine.fail_torrent(dl, error);
+            }
+        });
+    }
+
+    async fn load_torrent(&self, dl: &mut Download) -> Result<()> {
+        let lock = self.torrent_lock(&dl.id);
+        let _guard = lock.lock().await;
+        if self
+            .db
+            .get_download(&dl.id)?
+            .map(|current| current.status != DownloadStatus::Downloading)
+            .unwrap_or(true)
+        {
+            self.torrent_progress.lock().remove(&dl.id);
+            return Ok(());
+        }
+        let settings = self.settings();
+        let session = self.torrent_session().await?;
+        let existing = self.torrents.lock().get(&dl.id).cloned();
+        let handle = if let Some(handle) = existing {
+            handle
+        } else {
+            let mut options = torrent::add_options(dl, &settings);
+            options.only_files = torrent::only_files(dl);
+            let response = session
+                .add_torrent(torrent::source(dl)?, Some(options))
+                .await
+                .map_err(|error| Error::Message(format!("could not add torrent: {error}")))?;
+            let handle = response.into_handle().ok_or_else(|| {
+                Error::Message("the torrent did not produce a download handle".into())
+            })?;
+            self.torrents.lock().insert(dl.id.clone(), handle.clone());
+            handle
+        };
+        if handle.is_paused() {
+            session
+                .unpause(&handle)
+                .await
+                .map_err(|error| Error::Message(format!("could not start torrent: {error}")))?;
+        }
+        let current = self.db.get_download(&dl.id)?;
+        if current
+            .map(|current| current.status != DownloadStatus::Downloading)
+            .unwrap_or(true)
+        {
+            self.torrent_progress.lock().remove(&dl.id);
+            self.torrents.lock().remove(&dl.id);
+            let _ = session
+                .delete(TorrentIdOrHash::Hash(handle.info_hash()), false)
+                .await;
+            return Ok(());
+        }
+        let destination = torrent::destination(dl, &handle)?;
+        let info_hash = torrent::info_hash(&handle);
+        dl.filename = destination.name.clone();
+        dl.file_path = Some(destination.path.to_string_lossy().to_string());
+        dl.total_bytes = destination.total;
+        dl.resumable = true;
+        torrent::update_meta_files(dl, &destination, &info_hash);
+        if let Some(progress) = self.torrent_progress.lock().get_mut(&dl.id) {
+            progress.total = dl.total_bytes;
+            progress.downloaded = progress.downloaded.max(dl.downloaded_bytes);
+        }
+        dl.updated_at = util::now_rfc3339();
+        self.db.save_download(dl)?;
+        self.emit_changed(dl);
+        Ok(())
+    }
+
+    fn fail_torrent(&self, mut dl: Download, error: Error) {
+        self.torrent_progress.lock().remove(&dl.id);
+        let handle = self.torrents.lock().remove(&dl.id);
+        if let Some(handle) = handle {
+            if let Some(session) = self.torrent_session.get().cloned() {
+                tokio::spawn(async move {
+                    let _ = session
+                        .delete(TorrentIdOrHash::Hash(handle.info_hash()), false)
+                        .await;
+                });
+            }
+        }
+        if self
+            .db
+            .get_download(&dl.id)
+            .ok()
+            .flatten()
+            .map(|current| current.status != DownloadStatus::Downloading)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        dl.status = DownloadStatus::Failed;
+        dl.error = Some(error.to_string());
+        dl.active_connections = 0;
+        dl.retry_count = dl.retry_count.saturating_add(1);
+        dl.updated_at = util::now_rfc3339();
+        let _ = self.db.save_download(&dl);
+        let _ = self.db.dequeue(&dl.id);
+        let _ = self
+            .db
+            .log_event(Some(&dl.id), "failed", Some(&error.to_string()));
+        self.emit_changed(&dl);
+        if self.settings.read().notifications.enabled
+            && self.settings.read().notifications.on_failed
+        {
+            self.send_notification(
+                "failed",
+                "Download failed".into(),
+                format!("{}: {}", dl.filename, error),
+            );
+        }
+    }
+
+    fn set_torrent_seeding(&self, id: &str) {
+        let Some(mut dl) = self.db.get_download(id).ok().flatten() else {
+            return;
+        };
+        if dl.status != DownloadStatus::Downloading {
+            return;
+        }
+        dl.status = DownloadStatus::Seeding;
+        dl.updated_at = util::now_rfc3339();
+        if let Some(progress) = self.torrent_progress.lock().get_mut(id) {
+            progress.seeding = true;
+        }
+        let _ = self.db.save_download(&dl);
+        let _ = self.db.log_event(Some(id), "seeding", None);
+        self.emit_changed(&dl);
+    }
+
+    async fn finish_torrent(&self, id: &str, snapshot: &torrent::Snapshot) {
+        self.torrent_progress.lock().remove(id);
+        let handle = self.torrents.lock().remove(id);
+        if let Some(handle) = handle {
+            if let Some(session) = self.torrent_session.get().cloned() {
+                let _ = session
+                    .delete(TorrentIdOrHash::Hash(handle.info_hash()), false)
+                    .await;
+            }
+        }
+        let Ok(Some(mut dl)) = self.db.get_download(id) else {
+            return;
+        };
+        if !matches!(
+            dl.status,
+            DownloadStatus::Downloading | DownloadStatus::Seeding
+        ) {
+            return;
+        }
+        dl.status = DownloadStatus::Completed;
+        dl.downloaded_bytes = snapshot.downloaded.max(dl.downloaded_bytes);
+        if snapshot.total > 0 {
+            dl.total_bytes = snapshot.total;
+        }
+        dl.active_connections = 0;
+        dl.error = None;
+        dl.completed_at = Some(util::now_rfc3339());
+        dl.updated_at = dl.completed_at.clone().unwrap_or_default();
+        let _ = self.db.save_download(&dl);
+        let _ = self.db.dequeue(id);
+        let _ = self.db.log_event(
+            Some(id),
+            "completed",
+            Some(&util::human_bytes(dl.total_bytes)),
+        );
+        self.emit_changed(&dl);
+        if self.settings.read().notifications.enabled
+            && self.settings.read().notifications.on_completed
+        {
+            self.send_notification("completed", "Download complete".into(), dl.filename.clone());
+        }
+    }
+
+    async fn tick_torrents(&self, active: &mut Vec<ActiveProgress>) {
+        let ids: Vec<String> = self.torrent_progress.lock().keys().cloned().collect();
+        let settings = self.settings();
+        for id in ids {
+            let Some(handle) = self.torrents.lock().get(&id).cloned() else {
+                continue;
+            };
+            let snapshot = torrent::snapshot(&handle);
+            let seeding = self
+                .torrent_progress
+                .lock()
+                .get(&id)
+                .map(|progress| progress.seeding)
+                .unwrap_or(false);
+            if let Some(error) = snapshot.error.clone() {
+                if !seeding {
+                    if let Ok(Some(dl)) = self.db.get_download(&id) {
+                        self.fail_torrent(dl, Error::Message(error));
+                    }
+                }
+                continue;
+            }
+            if !seeding && snapshot.finished {
+                let should_seed = settings.torrent_seed_after_complete
+                    && settings.torrent_seed_ratio > 0.0
+                    && snapshot.ratio < settings.torrent_seed_ratio;
+                if should_seed {
+                    self.set_torrent_seeding(&id);
+                } else {
+                    self.finish_torrent(&id, &snapshot).await;
+                    continue;
+                }
+            } else if seeding
+                && (!settings.torrent_seed_after_complete
+                    || settings.torrent_seed_ratio <= 0.0
+                    || snapshot.ratio >= settings.torrent_seed_ratio)
+            {
+                self.finish_torrent(&id, &snapshot).await;
+                continue;
+            }
+            let progress = {
+                let mut map = self.torrent_progress.lock();
+                let Some(current) = map.get(&id) else {
+                    continue;
+                };
+                let peak = current.peak.max(snapshot.download_speed);
+                let progress = torrent::progress(&id, &snapshot, current.seeding, peak);
+                map.insert(id.clone(), progress.clone());
+                progress
+            };
+            active.push(progress);
+        }
+    }
+
+    fn persist_torrent_progress(&self) {
+        let progress: Vec<ActiveProgress> =
+            self.torrent_progress.lock().values().cloned().collect();
+        for active in progress {
+            let Ok(Some(mut dl)) = self.db.get_download(&active.id) else {
+                continue;
+            };
+            if !matches!(
+                dl.status,
+                DownloadStatus::Downloading | DownloadStatus::Seeding
+            ) {
+                continue;
+            }
+            dl.downloaded_bytes = active.downloaded;
+            if active.total > 0 {
+                dl.total_bytes = active.total;
+            }
+            dl.peak_speed = dl.peak_speed.max(active.peak.min(u64::MAX as f64) as u64);
+            dl.active_connections = active.connections;
+            let _ = self.db.save_download(&dl);
+        }
+    }
+
     pub fn pause(&self, id: &str) -> Result<()> {
         let handle = { self.inner.lock().tasks.get(id).cloned() };
         if let Some(h) = handle {
@@ -384,6 +854,16 @@ impl Engine {
         let Some(mut dl) = self.db.get_download(id)? else {
             return Err(Error::NotFound);
         };
+        if dl.kind == DownloadKind::Torrent {
+            self.torrent_progress.lock().remove(id);
+            if let Some(handle) = self.torrents.lock().get(id).cloned() {
+                if let Some(session) = self.torrent_session.get().cloned() {
+                    tokio::spawn(async move {
+                        let _ = session.pause(&handle).await;
+                    });
+                }
+            }
+        }
         if dl.status.is_active() {
             dl.status = DownloadStatus::Paused;
             dl.active_connections = 0;
@@ -443,15 +923,30 @@ impl Engine {
             h.cancel.cancel();
             return Ok(());
         }
-        let Some(dl) = self.db.get_download(id)? else {
+        let Some(mut dl) = self.db.get_download(id)? else {
             return Err(Error::NotFound);
         };
         self.db.delete_segments(id)?;
         self.db.dequeue(id)?;
-        let _ = remove_temp_files(&dl);
-        let mut dl = dl;
+        if dl.kind == DownloadKind::Torrent {
+            self.torrent_progress.lock().remove(id);
+            let handle = self.torrents.lock().remove(id);
+            if let Some(handle) = handle {
+                if let Some(session) = self.torrent_session.get().cloned() {
+                    let lock = self.torrent_lock(id);
+                    tokio::spawn(async move {
+                        let _guard = lock.lock().await;
+                        let _ = session
+                            .delete(TorrentIdOrHash::Hash(handle.info_hash()), false)
+                            .await;
+                    });
+                }
+            }
+        } else {
+            let _ = remove_temp_files(&dl);
+            dl.downloaded_bytes = 0;
+        }
         dl.status = DownloadStatus::Cancelled;
-        dl.downloaded_bytes = 0;
         dl.active_connections = 0;
         dl.error = None;
         dl.updated_at = util::now_rfc3339();
@@ -462,12 +957,32 @@ impl Engine {
     }
 
     pub async fn remove(&self, id: &str, delete_file: bool) -> Result<()> {
-        self.cancel(id)?;
-        for _ in 0..40 {
-            if !self.inner.lock().tasks.contains_key(id) {
-                break;
+        let is_torrent = self
+            .db
+            .get_download(id)?
+            .map(|dl| dl.kind == DownloadKind::Torrent)
+            .unwrap_or(false);
+        if is_torrent {
+            let lock = self.torrent_lock(id);
+            let _guard = lock.lock().await;
+            self.torrent_progress.lock().remove(id);
+            let handle = self.torrents.lock().remove(id);
+            if let Some(handle) = handle {
+                if let Some(session) = self.torrent_session.get().cloned() {
+                    let _ = session
+                        .delete(TorrentIdOrHash::Hash(handle.info_hash()), false)
+                        .await;
+                }
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            self.cancel(id)?;
+        } else {
+            self.cancel(id)?;
+            for _ in 0..40 {
+                if !self.inner.lock().tasks.contains_key(id) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
         }
         let dl = self.db.get_download(id)?;
         if delete_file {
@@ -952,9 +1467,17 @@ async fn ticker_loop(engine: Arc<Engine>) {
                     eta,
                     segments_done: handle.progress.segments_done.load(Ordering::Relaxed),
                     segments_total: handle.progress.segments_total.load(Ordering::Relaxed),
+                    uploaded: 0,
+                    upload_speed: 0.0,
+                    peers: 0,
+                    seeders: 0,
+                    ratio: 0.0,
+                    torrent: false,
+                    seeding: false,
                 });
             }
         }
+        engine.tick_torrents(&mut active).await;
         let total_speed: f64 = active.iter().map(|a| a.speed).sum();
         let total_downloaded: u64 = active.iter().map(|a| a.downloaded).sum();
         let ts = chrono::Local::now().timestamp_millis();
@@ -977,6 +1500,7 @@ async fn ticker_loop(engine: Arc<Engine>) {
         }
         if ticks % 4 == 0 {
             engine.flush_progress();
+            engine.persist_torrent_progress();
         }
     }
 }
@@ -1003,7 +1527,7 @@ async fn scheduler_loop(engine: Arc<Engine>) {
 fn dispatch(engine: &Arc<Engine>) -> Result<()> {
     let limit = engine.settings.read().simultaneous_downloads.max(1) as usize;
     loop {
-        let running = engine.inner.lock().tasks.len();
+        let running = engine.inner.lock().tasks.len() + engine.torrent_running();
         if running >= limit {
             break;
         }
@@ -1011,10 +1535,16 @@ fn dispatch(engine: &Arc<Engine>) -> Result<()> {
         let Some(dl) = next.into_iter().next() else {
             break;
         };
-        if engine.inner.lock().tasks.contains_key(&dl.id) {
+        if engine.inner.lock().tasks.contains_key(&dl.id)
+            || engine.torrent_progress.lock().contains_key(&dl.id)
+        {
             break;
         }
-        start_task(engine, dl);
+        if torrent::is_torrent(&dl) {
+            engine.start_torrent_task(dl);
+        } else {
+            start_task(engine, dl);
+        }
     }
     Ok(())
 }
@@ -1085,6 +1615,9 @@ async fn execute(engine: &Arc<Engine>, dl: &mut Download, handle: &TaskHandle) -
                 .ok_or_else(|| Error::Message("yt-dlp is not available".into()))?;
             site::run(engine, dl, handle, &settings, &ctx, &tool).await
         }
+        DownloadKind::Torrent => Err(Error::Message(
+            "torrent downloads must use the torrent engine".into(),
+        )),
     }
 }
 

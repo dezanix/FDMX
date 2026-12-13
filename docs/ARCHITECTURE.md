@@ -29,6 +29,7 @@ Browser extension ──native messaging──▶ fdmx-nmh ──named pipe─�
   - `engine/manager.rs`: queue dispatch, concurrency limits, pause/resume/cancel/retry, progress ticker, scheduler loop, notifications, detected media.
   - `engine/media_dl.rs`: HLS/DASH part download, resume signature, concatenation, optional remux.
   - `engine/site.rs`: yt-dlp discovery, supported video-page detection, yt-dlp process control, progress/title/file parsing, final real-extension naming.
+- `engine/torrent.rs`: librqbit session/options, magnet and `.torrent` sources, metadata/file selection, peer/seed stats, destination resolution and seed-ratio helpers.
   - `engine/ffmpeg.rs`: FFmpeg discovery and explicit convert/merge operations.
   - `media/hls.rs`, `media/dash.rs`: hand-written playlist/manifest parsing (variants, audio renditions, segment templates/lists, encryption detection).
   - `speed.rs`: rolling speed meter and token-bucket rate limiter.

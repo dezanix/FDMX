@@ -12,6 +12,7 @@ tauri-build = { version = "2", features = [] }
 fdmx-core = { path = "../crates/fdmx-core" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-dialog = "2"
+base64 = "0.22"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"

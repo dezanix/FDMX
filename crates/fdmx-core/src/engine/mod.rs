@@ -6,5 +6,6 @@ pub mod progress;
 pub mod scheduler;
 pub mod segmented;
 pub mod site;
+pub mod torrent;
 
 pub use manager::{Engine, EngineConfig, EngineEvent, TaskHandle};

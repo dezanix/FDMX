@@ -35,6 +35,11 @@ const STATUS_PAGES: Record<string, { status?: DownloadStatus; title: string; des
     title: "Downloading",
     description: "Live transfers with segmented connections and adaptive speed.",
   },
+  seeding: {
+    status: "seeding",
+    title: "Seeding",
+    description: "Torrents sharing uploaded pieces until the ratio target is reached.",
+  },
   completed: {
     status: "completed",
     title: "Completed",
@@ -128,11 +133,12 @@ export function DownloadsPage({ page }: { page: string }) {
     }
     const rank: Record<string, number> = {
       downloading: 0,
-      queued: 1,
-      paused: 2,
-      failed: 3,
-      completed: 4,
-      cancelled: 5,
+      seeding: 1,
+      queued: 2,
+      paused: 3,
+      failed: 4,
+      completed: 5,
+      cancelled: 6,
     };
     return [...list].sort((a, b) => {
       switch (sort) {
@@ -153,6 +159,7 @@ export function DownloadsPage({ page }: { page: string }) {
     return {
       all: base.length,
       downloading: base.filter((d) => d.status === "downloading").length,
+      seeding: base.filter((d) => d.status === "seeding").length,
       queued: base.filter((d) => d.status === "queued").length,
       completed: base.filter((d) => d.status === "completed").length,
       paused: base.filter((d) => d.status === "paused").length,
@@ -225,6 +232,7 @@ export function DownloadsPage({ page }: { page: string }) {
             options={[
               { value: "all", label: "All", count: statusCounts.all },
               { value: "downloading", label: "Active", count: statusCounts.downloading },
+              { value: "seeding", label: "Seeding", count: statusCounts.seeding },
               { value: "queued", label: "Queued", count: statusCounts.queued },
               { value: "paused", label: "Paused", count: statusCounts.paused },
               { value: "completed", label: "Done", count: statusCounts.completed },
@@ -352,7 +360,7 @@ export function DownloadsPage({ page }: { page: string }) {
 
       {statusConfig?.status && filtered.length > 0 && (
         <div className="flex flex-wrap gap-1.5">
-          {(["downloading", "queued", "paused", "completed", "failed"] as const)
+          {(["downloading", "seeding", "queued", "paused", "completed", "failed"] as const)
             .filter((s) => statusCounts[s] > 0 && s !== statusConfig.status)
             .map((s) => (
               <span key={s} className={`chip border ${statusTone(s)}`}>

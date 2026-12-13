@@ -17,6 +17,7 @@ import {
   Settings as SettingsIcon,
   TriangleAlert,
   ArrowDownToLine,
+  Upload,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -73,6 +74,7 @@ export function Sidebar() {
     { key: "overview", label: "Overview", icon: LayoutDashboard },
     { key: "all", label: "All Downloads", icon: Download, count: downloads.length },
     { key: "downloading", label: "Downloading", icon: ArrowDownToLine, count: count("downloading") },
+    { key: "seeding", label: "Seeding", icon: Upload, count: count("seeding") },
     { key: "completed", label: "Completed", icon: CheckCheck, count: count("completed") },
     { key: "queued", label: "Queued", icon: Clock3, count: count("queued") },
     { key: "paused", label: "Paused", icon: Pause, count: count("paused") },

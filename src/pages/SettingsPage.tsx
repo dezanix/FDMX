@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/api";
@@ -434,6 +435,61 @@ export function SettingsPage() {
             <label className="label">User agent</label>
             <input className="input font-mono text-[10.5px]" value={draft.userAgent} onChange={(e) => set("userAgent", e.target.value)} />
           </div>
+        </div>
+      </Section>
+
+      <Section icon={<Upload size={15} />} title="Torrent" description="BitTorrent listening, seeding and peer behaviour.">
+        <div className="space-y-3">
+          <SwitchRow
+            title="Seed after download completes"
+            desc="Keep sharing finished torrents until the upload ratio target is reached."
+            checked={draft.torrentSeedAfterComplete}
+            onChange={(v) => set("torrentSeedAfterComplete", v)}
+          />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="label">Seed ratio target</label>
+              <input
+                className="input"
+                type="number"
+                min={0}
+                max={100}
+                step={0.1}
+                disabled={!draft.torrentSeedAfterComplete}
+                value={draft.torrentSeedRatio}
+                onChange={(e) => set("torrentSeedRatio", Math.max(0, Number(e.target.value)))}
+              />
+            </div>
+            <div>
+              <label className="label">Listening port</label>
+              <input
+                className="input"
+                type="number"
+                min={0}
+                max={65535}
+                value={draft.torrentPort}
+                onChange={(e) => set("torrentPort", Math.max(0, Number(e.target.value)))}
+              />
+              <div className="mt-1 text-[9.5px] text-subtle">0 = automatic</div>
+            </div>
+            <div>
+              <label className="label">Peer limit</label>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                max={200}
+                value={draft.torrentPeerLimit}
+                onChange={(e) => set("torrentPeerLimit", Math.max(1, Number(e.target.value)))}
+              />
+            </div>
+          </div>
+          <SwitchRow
+            title="UPnP port forwarding"
+            desc="Ask your router to forward the torrent listening port automatically."
+            checked={draft.torrentUpnp}
+            onChange={(v) => set("torrentUpnp", v)}
+          />
         </div>
       </Section>
 

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 pub enum DownloadStatus {
     Queued,
     Downloading,
+    Seeding,
     Paused,
     Completed,
     Failed,
@@ -17,6 +18,7 @@ impl DownloadStatus {
         match self {
             DownloadStatus::Queued => "queued",
             DownloadStatus::Downloading => "downloading",
+            DownloadStatus::Seeding => "seeding",
             DownloadStatus::Paused => "paused",
             DownloadStatus::Completed => "completed",
             DownloadStatus::Failed => "failed",
@@ -26,6 +28,7 @@ impl DownloadStatus {
     pub fn parse(s: &str) -> Self {
         match s {
             "downloading" => DownloadStatus::Downloading,
+            "seeding" => DownloadStatus::Seeding,
             "paused" => DownloadStatus::Paused,
             "completed" => DownloadStatus::Completed,
             "failed" => DownloadStatus::Failed,
@@ -36,11 +39,14 @@ impl DownloadStatus {
     pub fn is_active(&self) -> bool {
         matches!(
             self,
-            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::Paused
+            DownloadStatus::Queued
+                | DownloadStatus::Downloading
+                | DownloadStatus::Seeding
+                | DownloadStatus::Paused
         )
     }
     pub fn is_running(&self) -> bool {
-        matches!(self, DownloadStatus::Downloading)
+        matches!(self, DownloadStatus::Downloading | DownloadStatus::Seeding)
     }
 }
 
@@ -51,6 +57,7 @@ pub enum DownloadKind {
     Hls,
     Dash,
     Site,
+    Torrent,
 }
 
 impl DownloadKind {
@@ -60,6 +67,7 @@ impl DownloadKind {
             DownloadKind::Hls => "hls",
             DownloadKind::Dash => "dash",
             DownloadKind::Site => "site",
+            DownloadKind::Torrent => "torrent",
         }
     }
     pub fn parse(s: &str) -> Self {
@@ -67,6 +75,7 @@ impl DownloadKind {
             "hls" => DownloadKind::Hls,
             "dash" => DownloadKind::Dash,
             "site" | "ytdlp" | "youtube" => DownloadKind::Site,
+            "torrent" | "magnet" => DownloadKind::Torrent,
             _ => DownloadKind::Http,
         }
     }
@@ -123,7 +132,7 @@ fn one_u16() -> u16 {
 
 impl Download {
     pub fn total_size_known(&self) -> bool {
-        self.total_bytes > 0 && matches!(self.kind, DownloadKind::Http)
+        self.total_bytes > 0 && matches!(self.kind, DownloadKind::Http | DownloadKind::Torrent)
     }
 
     pub fn progress(&self) -> f64 {
@@ -167,6 +176,10 @@ pub struct AddDownloadRequest {
     pub source_page: Option<String>,
     pub format: Option<String>,
     pub audio_only: Option<bool>,
+    #[serde(default)]
+    pub torrent_data: Option<String>,
+    #[serde(default)]
+    pub torrent_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -314,6 +327,30 @@ pub struct ActiveProgress {
     pub eta: Option<u64>,
     pub segments_done: u32,
     pub segments_total: u32,
+    #[serde(default)]
+    pub uploaded: u64,
+    #[serde(default)]
+    pub upload_speed: f64,
+    #[serde(default)]
+    pub peers: u16,
+    #[serde(default)]
+    pub seeders: u16,
+    #[serde(default)]
+    pub ratio: f64,
+    #[serde(default)]
+    pub torrent: bool,
+    #[serde(default)]
+    pub seeding: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFileEntry {
+    pub index: usize,
+    pub name: String,
+    pub length: u64,
+    pub downloaded: u64,
+    pub selected: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -435,6 +472,16 @@ pub struct Settings {
     #[serde(default)]
     pub auto_remux: bool,
     #[serde(default)]
+    pub torrent_seed_after_complete: bool,
+    #[serde(default = "default_torrent_seed_ratio")]
+    pub torrent_seed_ratio: f64,
+    #[serde(default)]
+    pub torrent_port: u16,
+    #[serde(default = "default_true")]
+    pub torrent_upnp: bool,
+    #[serde(default = "default_torrent_peer_limit")]
+    pub torrent_peer_limit: u16,
+    #[serde(default)]
     pub extension_ids: Vec<String>,
     #[serde(default = "default_true")]
     pub confirm_on_exit: bool,
@@ -463,6 +510,12 @@ fn default_timeout() -> u64 {
 }
 fn default_startup_behavior() -> String {
     "dashboard".into()
+}
+fn default_torrent_seed_ratio() -> f64 {
+    2.0
+}
+fn default_torrent_peer_limit() -> u16 {
+    50
 }
 pub fn default_user_agent() -> String {
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FDMX/1.0".into()
@@ -499,6 +552,11 @@ impl Default for Settings {
             notifications: NotificationSettings::default(),
             tray_speed: true,
             auto_remux: false,
+            torrent_seed_after_complete: false,
+            torrent_seed_ratio: default_torrent_seed_ratio(),
+            torrent_port: 0,
+            torrent_upnp: true,
+            torrent_peer_limit: default_torrent_peer_limit(),
             extension_ids: Vec::new(),
             confirm_on_exit: true,
         }
@@ -511,6 +569,8 @@ impl Settings {
         self.max_connections = self.max_connections.clamp(1, 32);
         self.max_retries = self.max_retries.clamp(0, 20);
         self.connection_timeout_secs = self.connection_timeout_secs.clamp(5, 300);
+        self.torrent_seed_ratio = self.torrent_seed_ratio.clamp(0.0, 100.0);
+        self.torrent_peer_limit = self.torrent_peer_limit.clamp(1, 200);
         if !self.theme.eq_ignore_ascii_case("dark")
             && !self.theme.eq_ignore_ascii_case("light")
             && !self.theme.eq_ignore_ascii_case("system")

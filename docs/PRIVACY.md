@@ -27,18 +27,19 @@ FDMX connects only as needed to perform the actions you request:
   `https://github.com/dezanix/FDMX/releases/latest` page to read the latest release
   tag. It does not send download history or a persistent identifier. The request's
   user agent contains only the FDMX version.
+- Torrent downloads connect to trackers, the DHT and peers. If you enable seeding,
+  FDMX uploads torrent pieces to other peers until the configured ratio is reached.
 - Site downloads use bundled yt-dlp and contact the supported site. Those sites
   have their own privacy policies.
 
-FDMX never uploads your downloaded files, cookies, credentials, or download history
-to the maintainer.
+Outside the torrent transfers you request, FDMX never uploads your downloaded files,
+cookies, credentials, or download history to the maintainer.
 
 ## Third-party components
 
-FDMX bundles yt-dlp and uses open-source libraries and fonts. Their licenses and
-privacy practices apply to their respective functionality. SignPath Foundation and
-SignPath.io process build artifacts and build metadata when a release is signed;
-see the [SignPath privacy policy](https://about.signpath.io/privacy-policy).
+FDMX bundles yt-dlp, uses librqbit for BitTorrent transfers, and uses other
+open-source libraries and fonts. Their licenses and privacy practices apply to
+their respective functionality.
 
 ## Changes and contact
 

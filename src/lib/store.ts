@@ -17,6 +17,7 @@ export type PageKey =
   | "overview"
   | "all"
   | "downloading"
+  | "seeding"
   | "completed"
   | "queued"
   | "paused"
@@ -197,7 +198,7 @@ export const useApp = create<AppState>((set, get) => ({
     if (idx >= 0) downloads[idx] = download;
     else downloads.unshift(download);
     set({ downloads });
-    if (download.status !== "downloading") {
+    if (download.status !== "downloading" && download.status !== "seeding") {
       const active = { ...get().active };
       delete active[download.id];
       set({ active });
