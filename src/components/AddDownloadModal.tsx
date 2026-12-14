@@ -4,7 +4,6 @@ import {
   Clipboard,
   Download,
   FileUp,
-  FolderOpen,
   Gauge,
   Loader2,
   ScanSearch,
@@ -37,7 +36,6 @@ export function AddDownloadModal() {
 
   const [urls, setUrls] = useState("");
   const [filename, setFilename] = useState("");
-  const [directory, setDirectory] = useState("");
   const [category, setCategory] = useState("Auto");
   const [priority, setPriority] = useState(5);
   const [connections, setConnections] = useState(8);
@@ -59,7 +57,6 @@ export function AddDownloadModal() {
     if (!open) return;
     setUrls(prefill || "");
     setFilename("");
-    setDirectory(settings?.downloadDir ?? "");
     setCategory("Auto");
     setPriority(settings?.defaultPriority ?? 5);
     setConnections(settings?.maxConnections ?? 8);
@@ -107,15 +104,6 @@ export function AddDownloadModal() {
     }
   };
 
-  const pickFolder = async () => {
-    try {
-      const dir = await api.pickDirectory();
-      if (dir) setDirectory(dir);
-    } catch (e) {
-      toast("Could not open folder picker", String(e), "error");
-    }
-  };
-
   const pickTorrent = async () => {
     try {
       const file = await api.chooseTorrentFile();
@@ -128,19 +116,6 @@ export function AddDownloadModal() {
     }
   };
 
-  useEffect(() => {
-    if (!open || !settings?.askDownloadDir) return;
-    const timer = window.setTimeout(() => {
-      void api
-        .pickDirectory()
-        .then((dir) => {
-          if (dir) setDirectory(dir);
-        })
-        .catch(() => undefined);
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [open, settings?.askDownloadDir]);
-
   const inspectQuality = () => {
     const url = parsed[0];
     if (!url) {
@@ -151,7 +126,6 @@ export function AddDownloadModal() {
     openMedia({
       url,
       filename: filename.trim() || undefined,
-      directory: directory || undefined,
       category: category === "Auto" ? undefined : category,
       priority,
       startNow,
@@ -181,7 +155,6 @@ export function AddDownloadModal() {
           torrentData: torrentFile.data,
           torrentName: torrentFile.name,
           kind: "torrent",
-          directory: directory || undefined,
           category: category === "Auto" ? undefined : category,
           priority,
           speedLimit: limit ?? undefined,
@@ -195,7 +168,6 @@ export function AddDownloadModal() {
           openMedia({
             url: parsed[0],
             filename: filename.trim() || undefined,
-            directory: directory || undefined,
             category: category === "Auto" ? undefined : category,
             priority,
             startNow,
@@ -208,7 +180,6 @@ export function AddDownloadModal() {
         await api.addDownload({
           url: parsed[0],
           filename: filename.trim() || undefined,
-          directory: directory || undefined,
           category: category === "Auto" ? undefined : category,
           priority,
           connections,
@@ -227,7 +198,7 @@ export function AddDownloadModal() {
         });
         toast("Download added", "FDMX is preparing your transfer.", "success");
       } else {
-        const result = await api.addUrls(parsed, directory || undefined, startNow);
+        const result = await api.addUrls(parsed, undefined, startNow);
         toast(
           `${result.added} download${result.added === 1 ? "" : "s"} added`,
           result.errors.length ? result.errors.join(" · ") : "Batch queued successfully.",
@@ -324,7 +295,7 @@ export function AddDownloadModal() {
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
+          <div className="sm:col-span-2">
             <label className="label">File name {multiple && <span className="normal-case text-subtle">(auto)</span>}</label>
             <input
               className="input"
@@ -333,20 +304,11 @@ export function AddDownloadModal() {
               disabled={multiple}
               onChange={(e) => setFilename(e.target.value)}
             />
-          </div>
-          <div>
-            <label className="label">Save to</label>
-            <div className="flex gap-1.5">
-              <input
-                className="input"
-                value={directory}
-                onChange={(e) => setDirectory(e.target.value)}
-                placeholder="Default downloads folder"
-              />
-              <button className="btn shrink-0 px-2.5" onClick={() => void pickFolder()} type="button" title="Browse">
-                <FolderOpen size={14} />
-              </button>
-            </div>
+            {settings?.downloadDir && (
+              <div className="mt-1 truncate font-mono text-[9.5px] text-subtle">
+                Saves to {settings.downloadDir}
+              </div>
+            )}
           </div>
           <div>
             <label className="label">Category</label>

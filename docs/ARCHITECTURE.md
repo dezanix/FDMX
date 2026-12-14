@@ -78,7 +78,7 @@ Progress reaches the UI as `fdmx://progress` batches (500 ms) and `fdmx://change
 - Request `type` values: `ping`, `add_download`, `add_urls`, `add_site`, `add_page`, `get_status`, `probe_media`, `add_media`, `pause`, `resume`, `cancel`, `pause_all`, `resume_all`, `detected_media`, `remove_detected`, `set-takeover`, `open_app`.
 - Responses always include `ok`; failure includes `error`, and `appRunning: false` indicates FDMX is closed.
 - Browser takeover asks for `ping` before cancelling a browser download, so an offline app never loses a download.
-- When **Ask where to save each download** is enabled, `add_download`/`add_site`/`add_media` requests without a `directory` block on a native folder picker. Cancelling falls back to the default folder; the prompt queue is serialized so concurrent browser downloads do not stack dialogs.
+- `add_download`/`add_site` requests without a chosen format return `{ rename: true, pending: true, filename }` and emit `fdmx://rename-download`; the app shows a rename-only dialog and saves to the configured default folder. `add_media` adds directly to the default folder. Duplicate paths are uniquified as `name (1).ext`.
 - When **Ask for video quality** is enabled, a single `add_site` request for a supported page without a `format` returns `{ chooseQuality: true, pending: true, title }` and emits `fdmx://choose-quality`; the selected format is sent back as a normal `add_site`/`add_download` request. Batch URLs skip the prompt.
 - Permanent deletion removes the final file and `<filename>.fdmxsite`/part directory first, then deletes the database row; file errors abort the row deletion.
 

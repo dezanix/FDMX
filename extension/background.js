@@ -316,7 +316,11 @@ async function download(url, options = {}) {
     userAgent,
   });
   if (response.ok) {
-    notify("FDMX", `Download queued: ${response.filename || url}`);
+    if (response.rename) {
+      notify("FDMX", `Rename to start: ${response.filename || url}`);
+    } else {
+      notify("FDMX", `Download queued: ${response.filename || url}`);
+    }
   } else {
     notify("FDMX could not queue the download", response.error || "Open FDMX and try again.");
   }

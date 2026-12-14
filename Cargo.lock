@@ -1442,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "fdmx-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1471,7 +1471,7 @@ dependencies = [
 
 [[package]]
 name = "fdmx-desktop"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.22.1",
  "fdmx-core",
@@ -1492,7 +1492,7 @@ dependencies = [
 
 [[package]]
 name = "fdmx-nmh"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "serde_json",
 ]

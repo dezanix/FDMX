@@ -14,7 +14,7 @@ use fdmx_core::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -27,8 +27,6 @@ const HOST_NAME: &str = "com.fdmx.host";
 
 #[cfg(windows)]
 const PIPE_PATH: &str = r"\\.\pipe\fdmx-ipc";
-
-static DIALOG_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
 
 struct AppState {
     engine: Arc<Engine>,
@@ -277,26 +275,6 @@ async fn pick_folder(app: &AppHandle) -> Result<String, String> {
 #[tauri::command]
 async fn choose_directory(app: AppHandle) -> Result<String, String> {
     pick_folder(&app).await
-}
-
-async fn prompt_download_dir(app: &AppHandle, engine: &Engine) -> Option<String> {
-    if !engine.settings().ask_download_dir {
-        return None;
-    }
-    let lock = DIALOG_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
-    let _guard = lock.lock().await;
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-    match pick_folder(app).await {
-        Ok(dir) if !dir.trim().is_empty() => Some(dir),
-        Ok(_) => None,
-        Err(e) => {
-            eprintln!("fdmx: folder picker failed: {e}");
-            None
-        }
-    }
 }
 
 #[tauri::command]
@@ -951,27 +929,33 @@ async fn ipc_dispatch(
                     "title": title,
                 });
             }
-            if req
-                .directory
-                .as_deref()
-                .map(|d| d.trim().is_empty())
-                .unwrap_or(true)
-            {
-                if let Some(dir) = prompt_download_dir(app, engine).await {
-                    req.directory = Some(dir);
-                }
-            }
-            engine
-                .add_download(req)
-                .map(|dl| {
-                    serde_json::json!({
-                        "ok": true,
-                        "appRunning": true,
-                        "id": dl.id,
-                        "filename": dl.filename,
-                    })
+            req.directory = None;
+            let suggested = req
+                .filename
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .or_else(|| {
+                    req.title
+                        .clone()
+                        .filter(|title| !title.trim().is_empty())
+                        .map(|title| util::sanitize_filename(&title))
                 })
-                .map_err(err)
+                .unwrap_or_else(|| util::filename_from_url(&req.url));
+            show_main(app);
+            let _ = app.emit(
+                "fdmx://rename-download",
+                serde_json::json!({
+                    "request": req,
+                    "filename": suggested,
+                }),
+            );
+            Ok(serde_json::json!({
+                "ok": true,
+                "appRunning": true,
+                "rename": true,
+                "pending": true,
+                "filename": suggested,
+            }))
         }
         "add_urls" => {
             let urls: Vec<String> = message["urls"]
@@ -1052,14 +1036,7 @@ async fn ipc_dispatch(
                     .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
                     .collect::<HashMap<_, _>>()
             });
-            let mut directory = message["directory"].as_str().map(str::to_string);
-            if directory
-                .as_deref()
-                .map(|d| d.trim().is_empty())
-                .unwrap_or(true)
-            {
-                directory = prompt_download_dir(app, engine).await;
-            }
+            let directory = None;
             engine
                 .add_media_download(
                     message["url"].as_str().unwrap_or_default().to_string(),

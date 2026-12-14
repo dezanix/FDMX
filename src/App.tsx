@@ -8,12 +8,14 @@ import { useApp } from "./lib/store";
 import { api, events } from "./lib/api";
 import { isTauri } from "./lib/tauri";
 import type { DetectedMedia, Download, MediaRequest, ProgressBatch } from "./lib/types";
+import type { RenameRequest } from "./lib/store";
 import { Logo } from "./components/Brand";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Toasts } from "./components/UI";
 import { AddDownloadModal } from "./components/AddDownloadModal";
 import { MediaQualityModal } from "./components/MediaQualityModal";
+import { RenameDownloadModal } from "./components/RenameDownloadModal";
 import { OverviewPage } from "./pages/Overview";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { VideosPage } from "./pages/VideosPage";
@@ -99,6 +101,7 @@ export default function App() {
     setAddOpen,
     setPage,
     openMedia,
+    openRename,
     toast,
     refreshInfo,
     refreshDownloads,
@@ -119,6 +122,7 @@ export default function App() {
       setAddOpen: s.setAddOpen,
       setPage: s.setPage,
       openMedia: s.openMedia,
+      openRename: s.openRename,
       toast: s.toast,
       refreshInfo: s.refreshInfo,
       refreshDownloads: s.refreshDownloads,
@@ -171,6 +175,10 @@ export default function App() {
           setAddOpen(true, e.payload?.url);
         }),
         listen<MediaRequest>(events.chooseQuality, (e) => openMedia(e.payload)),
+        listen<RenameRequest>(events.renameDownload, (e) => {
+          setPage("overview");
+          openRename(e.payload);
+        }),
         listen(events.trayOpen, () => setPage("overview")),
       ]);
       if (disposed) {
@@ -184,7 +192,7 @@ export default function App() {
       disposed = true;
       unlisteners.forEach((un) => un());
     };
-  }, [ready, applyProgress, applyDownload, removeDownload, applyDetected, dropDetected, setAddOpen, setPage, openMedia, toast]);
+  }, [ready, applyProgress, applyDownload, removeDownload, applyDetected, dropDetected, setAddOpen, setPage, openMedia, openRename, toast]);
 
   useEffect(() => {
     if (!ready) return;
@@ -328,6 +336,7 @@ export default function App() {
       </div>
       <AddDownloadModal />
       <MediaQualityModal />
+      <RenameDownloadModal />
       <AnimatePresence>
         {clipboardLink && (
           <motion.div

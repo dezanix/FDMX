@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { api } from "./api";
 import type {
   ActiveProgress,
+  AddDownloadRequest,
   Category,
   DetectedMedia,
   Download,
@@ -40,6 +41,11 @@ export interface Toast {
   tone: "info" | "success" | "error";
 }
 
+export interface RenameRequest {
+  request: AddDownloadRequest;
+  filename: string;
+}
+
 interface AppState {
   ready: boolean;
   bootError: string | null;
@@ -58,6 +64,7 @@ interface AppState {
   addOpen: boolean;
   addPrefill: string;
   mediaRequest: MediaRequest | null;
+  renameRequest: RenameRequest | null;
   toasts: Toast[];
   search: string;
   sort: "date" | "name" | "size" | "status";
@@ -69,6 +76,8 @@ interface AppState {
   setAddOpen: (open: boolean, prefill?: string) => void;
   openMedia: (req: MediaRequest) => void;
   closeMedia: () => void;
+  openRename: (req: RenameRequest) => void;
+  closeRename: () => void;
   refreshInfo: () => Promise<void>;
   refreshDownloads: () => Promise<void>;
   refreshMedia: () => Promise<void>;
@@ -105,6 +114,7 @@ export const useApp = create<AppState>((set, get) => ({
   addOpen: false,
   addPrefill: "",
   mediaRequest: null,
+  renameRequest: null,
   toasts: [],
   search: "",
   sort: "date",
@@ -146,6 +156,8 @@ export const useApp = create<AppState>((set, get) => ({
   setAddOpen: (addOpen, prefill = "") => set({ addOpen, addPrefill: prefill }),
   openMedia: (mediaRequest) => set({ mediaRequest }),
   closeMedia: () => set({ mediaRequest: null }),
+  openRename: (renameRequest) => set({ renameRequest }),
+  closeRename: () => set({ renameRequest: null }),
 
   refreshInfo: async () => {
     try {

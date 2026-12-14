@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Clapperboard, Download, FolderOpen, Loader2, Music2, ShieldAlert, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, Clapperboard, Download, Loader2, Music2, ShieldAlert, Sparkles } from "lucide-react";
 
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/api";
@@ -36,12 +36,12 @@ export function MediaQualityModal() {
   const [probe, setProbe] = useState<MediaProbe | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [directory, setDirectory] = useState("");
+  const [filename, setFilename] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (request) setDirectory(request.directory || settings?.downloadDir || "");
-  }, [request, settings?.downloadDir]);
+    if (request) setFilename(request.filename || "");
+  }, [request]);
 
   useEffect(() => {
     if (!request) {
@@ -90,24 +90,15 @@ export function MediaQualityModal() {
 
   const chosen = variants.find((v) => v.id === selected);
 
-  const browse = async () => {
-    try {
-      const picked = await api.pickDirectory();
-      if (picked) setDirectory(picked);
-    } catch (e) {
-      toast("Could not open folder picker", String(e), "error");
-    }
-  };
-
   const download = async () => {
     if (!request || !probe || !chosen) return;
     if (probe.drm) {
       toast("DRM protected", "This stream is encrypted with DRM and cannot be downloaded.", "error");
       return;
     }
-    const target = directory.trim() || settings?.downloadDir || undefined;
+    const target = settings?.downloadDir || undefined;
     if (!target) {
-      toast("Choose a folder", "Select where the file should be saved.", "error");
+      toast("Default folder missing", "Choose a default download folder in Settings.", "error");
       return;
     }
     setBusy(true);
@@ -119,7 +110,7 @@ export function MediaQualityModal() {
           format: chosen.id,
           audioOnly: chosen.audioOnly,
           title: probe.title || request.title || chosen.label,
-          filename: request.filename?.trim() ? request.filename : undefined,
+          filename: filename.trim() || undefined,
           sourcePage: probe.sourcePage || request.pageUrl,
           referer: request.referer,
           directory: target,
@@ -220,18 +211,19 @@ export function MediaQualityModal() {
 
           {probe.kind === "site" && (
             <div>
-              <label className="label">Save to</label>
-              <div className="flex gap-1.5">
-                <input
-                  className="input"
-                  value={directory}
-                  onChange={(e) => setDirectory(e.target.value)}
-                  placeholder="Default downloads folder"
-                />
-                <button className="btn shrink-0 px-3" onClick={() => void browse()}>
-                  <FolderOpen size={13} />
-                </button>
-              </div>
+              <label className="label">File name</label>
+              <input
+                className="input"
+                value={filename}
+                onChange={(e) => setFilename(e.target.value)}
+                placeholder="Auto-detect from the video title"
+                spellCheck={false}
+              />
+              {settings?.downloadDir && (
+                <div className="mt-1 truncate font-mono text-[9.5px] text-subtle">
+                  Saves to {settings.downloadDir}
+                </div>
+              )}
             </div>
           )}
 

@@ -306,12 +306,6 @@ export function SettingsPage() {
           </div>
 
           <SwitchRow
-            title="Ask where to save each download"
-            desc="Show a folder picker for downloads started from the browser or New download."
-            checked={draft.askDownloadDir}
-            onChange={(v) => set("askDownloadDir", v)}
-          />
-          <SwitchRow
             title="Ask for video quality"
             desc="Show resolution and audio-only choices before downloading videos from supported sites."
             checked={draft.askVideoQuality}

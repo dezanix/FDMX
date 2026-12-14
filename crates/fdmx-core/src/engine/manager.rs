@@ -331,10 +331,17 @@ impl Engine {
             "Other".to_string()
         };
 
+        let mut unique_filename = false;
         let (final_path, temp_path) = if kind == DownloadKind::Torrent {
             (None, None)
         } else {
             let final_path = util::unique_path(&dir_path, &filename);
+            if let Some(name) = final_path.file_name().and_then(|name| name.to_str()) {
+                if name != filename {
+                    filename = name.to_string();
+                    unique_filename = true;
+                }
+            }
             let temp_path = PathBuf::from(format!("{}.fdmxpart", final_path.display()));
             (Some(final_path), Some(temp_path))
         };
@@ -348,6 +355,7 @@ impl Engine {
 
         let mut meta = serde_json::json!({
             "customFilename": custom_filename,
+            "uniqueFilename": unique_filename,
             "headers": headers_json,
             "cookiesEnc": cookies_enc,
             "username": req.username,
@@ -1643,10 +1651,14 @@ async fn run_http(
         .get("customFilename")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let unique_filename = meta
+        .get("uniqueFilename")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let existing = dl.filename.clone();
     let existing_ext = util::extension_of(&existing);
     let weak_name = existing_ext.is_empty() || existing_ext == "bin";
-    let candidate = if custom_filename {
+    let candidate = if custom_filename || unique_filename {
         existing.clone()
     } else if let Some(name) = probe.filename.as_deref().filter(|n| !n.trim().is_empty()) {
         name.to_string()
@@ -2281,6 +2293,47 @@ mod tests {
         std::fs::write(dir.join("existing.mp4"), b"other").unwrap();
         assert!(engine.rename(&dl.id, "existing").is_err());
         assert!(target.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn add_download_uniquifies_existing_filename() {
+        let dir = std::env::temp_dir().join(format!(
+            "fdmx-unique-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing = dir.join("video.mp4");
+        std::fs::write(&existing, b"old").unwrap();
+
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let engine = Engine::new(
+            db,
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let dl = engine
+            .add_download(AddDownloadRequest {
+                url: "https://example.com/video.mp4".into(),
+                filename: Some("video.mp4".into()),
+                directory: Some(dir.display().to_string()),
+                start_now: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+
+        assert_eq!(dl.filename, "video (1).mp4");
+        assert_eq!(
+            dl.file_path.as_deref(),
+            Some(dir.join("video (1).mp4").to_str().unwrap())
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
