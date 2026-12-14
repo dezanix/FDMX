@@ -182,11 +182,6 @@ pub async fn probe(
             if info.total_bytes > 0 {
                 return Ok(info);
             }
-        } else if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
-            return Err(Error::Status {
-                status: resp.status().as_u16(),
-                url: url.to_string(),
-            });
         } else if resp.status().as_u16() == 404 || resp.status().as_u16() == 410 {
             return Err(Error::Status {
                 status: resp.status().as_u16(),
@@ -336,6 +331,60 @@ mod tests {
     fn parses_content_range_total() {
         assert_eq!(total_from_content_range("bytes 0-0/123456"), Some(123456));
         assert_eq!(total_from_content_range("bytes 0-0/*"), None);
+    }
+
+    #[tokio::test]
+    async fn probe_falls_back_when_head_is_unauthorized() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = socket.read(&mut chunk).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let method = String::from_utf8_lossy(&buf)
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                if method == "HEAD" {
+                    socket
+                        .write_all(
+                            b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        )
+                        .await
+                        .unwrap();
+                } else {
+                    socket
+                        .write_all(
+                            b"HTTP/1.1 206 Partial Content\r\ncontent-length: 1\r\ncontent-range: bytes 0-0/7\r\naccept-ranges: bytes\r\ncontent-type: application/octet-stream\r\nconnection: close\r\n\r\na",
+                        )
+                        .await
+                        .unwrap();
+                }
+                socket.shutdown().await.ok();
+            }
+        });
+
+        let client = build_client("", 5).unwrap();
+        let url = format!("http://{addr}/file.bin");
+        let info = probe(&client, &url, &RequestContext::default(), "test-agent")
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert_eq!(info.status, 206);
+        assert_eq!(info.total_bytes, 7);
+        assert!(info.resumable);
     }
 
     #[test]
