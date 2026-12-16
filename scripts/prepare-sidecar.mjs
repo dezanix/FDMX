@@ -45,3 +45,22 @@ if (!existsSync(ytdlp)) {
   process.exit(1);
 }
 console.log(`[sidecar] found ${ytdlp}`);
+
+const ffmpegName = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+const ffmpeg = join(outDir, `ffmpeg-${triple}${process.platform === "win32" ? ".exe" : ""}`);
+if (!existsSync(ffmpeg)) {
+  const lookup = spawnSync(process.platform === "win32" ? "where.exe" : "which", [ffmpegName], {
+    encoding: "utf8",
+  });
+  const found = lookup.status === 0
+    ? lookup.stdout.split(/\r?\n/).map((line) => line.trim()).find((line) => line && existsSync(line))
+    : "";
+  if (!found) {
+    console.error(`[sidecar] missing ${ffmpeg}`);
+    console.error("[sidecar] install FFmpeg or place ffmpeg next to the app before building.");
+    process.exit(1);
+  }
+  copyFileSync(found, ffmpeg);
+  console.log(`[sidecar] ${found} -> ${ffmpeg}`);
+}
+console.log(`[sidecar] found ${ffmpeg}`);

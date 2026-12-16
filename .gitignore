@@ -13,6 +13,7 @@ FDMX-portable.zip
 fdmx-nmh.exe
 /yt-dlp.exe
 /src-tauri/binaries/fdmx-nmh-*
+/src-tauri/binaries/ffmpeg-*.exe
 
 # Environment / secrets
 .env

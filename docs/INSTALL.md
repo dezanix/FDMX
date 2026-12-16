@@ -1,6 +1,6 @@
 # Installing FDMX
 
-This guide covers the Windows installer, the MSI package, the portable ZIP, and the browser extension. Follow the section that matches what you downloaded.
+This guide covers the all-in-one Windows ZIP, the Windows installer, the MSI package, the portable ZIP, and the browser extension. Follow the section that matches what you downloaded.
 
 ## Requirements
 
@@ -8,54 +8,67 @@ This guide covers the Windows installer, the MSI package, the portable ZIP, and 
 - Microsoft Edge WebView2 Runtime. It is preinstalled on Windows 11 and current Windows 10; if missing, install it from Microsoft.
 - Free disk space for your downloads. FDMX checks free space before starting.
 
+yt-dlp and FFmpeg are included in the release packages. You do not need to install them separately.
+
 ## Which file should I download?
 
 Open the latest release page: `https://github.com/dezanix/FDMX/releases/latest`
 
 | File | What it is | Use it when |
 | --- | --- | --- |
-| `FDMX_1.2.2_x64-setup.exe` | Normal Windows installer (NSIS, per-user) | Recommended for most people |
-| `FDMX_1.2.2_x64_en-US.msi` | Windows Installer package | You prefer MSI or deploy with IT tools |
+| `FDMX-1.2.3-Windows.zip` | All-in-one ZIP: setup, both browser extensions, install guide, licenses | You want everything in one download |
+| `FDMX_1.2.3_x64-setup.exe` | Normal Windows installer (NSIS, per-user) | Recommended for most people |
+| `FDMX_1.2.3_x64_en-US.msi` | Windows Installer package | You prefer MSI or deploy with IT tools |
 | `FDMX-portable.zip` | Portable build, no installation | You want to run FDMX from a folder or USB drive |
 | `FDMX-extension-chrome.zip` | Browser extension for Chromium browsers | Chrome, Edge, Brave, Vivaldi, Opera |
 | `FDMX-extension-firefox.zip` | Browser extension for Firefox | Mozilla Firefox |
 
 Only the desktop installer or the portable ZIP installs FDMX itself. The extension ZIPs are optional browser add-ons.
 
+The all-in-one ZIP contains the EXE setup, ready-to-load `extensions\chrome` and `extensions\firefox` folders, the extension ZIPs, and this guide. Extract it, run the setup, then load the extension folder for your browser. The standalone files are still published separately.
+
+## Install from the all-in-one ZIP
+
+1. Download `FDMX-1.2.3-Windows.zip`.
+2. Right-click the ZIP, choose **Extract All...**, pick a folder, and click **Extract**.
+3. Open the extracted folder and run `FDMX_1.2.3_x64-setup.exe`.
+4. Follow the normal installer steps below.
+5. To add the browser integration, load `extensions\chrome` or `extensions\firefox` as described in **Install the browser extension**.
+
 ## Install with the recommended EXE installer
 
-1. Download `FDMX_1.2.2_x64-setup.exe` from the release page.
-2. Open your **Downloads** folder and double-click `FDMX_1.2.2_x64-setup.exe`.
+1. Download `FDMX_1.2.3_x64-setup.exe` from the release page.
+2. Open your **Downloads** folder and double-click `FDMX_1.2.3_x64-setup.exe`.
 3. If Windows shows **Windows protected your PC**, click **More info**, then click **Run anyway**. FDMX is not code-signed, so this warning can appear.
 4. The **FDMX Setup** wizard opens. Click **Next**.
 5. Keep the default install location, or click **Browse...** and choose another folder. Click **Next**.
 6. Click **Install** and wait for the progress bar to finish.
 7. Leave **Run FDMX** checked if you want to open the app immediately, then click **Finish**.
 8. If you did not leave it checked, open the Start menu, search for **FAHIM Download Manager**, and click it.
-9. In FDMX, open **Settings > About** and confirm the version is **1.2.2**.
+9. In FDMX, open **Settings > About** and confirm the version is **1.2.3**.
 
 The EXE installer is per-user and installs to `%LOCALAPPDATA%\FDMX`, so it normally does not ask for administrator rights.
 
 ## Install with the MSI package
 
-1. Download `FDMX_1.2.2_x64_en-US.msi`.
+1. Download `FDMX_1.2.3_x64_en-US.msi`.
 2. Double-click the file.
 3. If Windows asks **Do you want to allow this app to make changes to your device?**, click **Yes**. The MSI may require administrator approval.
 4. Click **Next** on the welcome screen.
 5. Accept the license terms if shown, then click **Next**.
 6. Keep the default destination folder or choose another one, then click **Next**.
 7. Click **Install**, wait for the progress bar, then click **Finish**.
-8. Launch **FAHIM Download Manager** from the Start menu and confirm **1.2.2** in **Settings > About**.
+8. Launch **FAHIM Download Manager** from the Start menu and confirm **1.2.3** in **Settings > About**.
 
 Use either the EXE or the MSI, not both. If FDMX is already installed, the new package upgrades the existing copy.
 
 ## Upgrade from an older version
 
 1. Right-click the FDMX tray icon and choose **Quit FDMX**. Do not install while the app is running.
-2. Download the new `FDMX_1.2.2_x64-setup.exe`.
+2. Download the new `FDMX_1.2.3_x64-setup.exe`.
 3. Run it and follow the same steps as the normal installer.
 4. Your settings, download history, and existing files are kept.
-5. Confirm **1.2.2** in **Settings > About**, then start FDMX again.
+5. Confirm **1.2.3** in **Settings > About**, then start FDMX again.
 
 ## Portable use (no installation)
 
@@ -65,13 +78,16 @@ Use either the EXE or the MSI, not both. If FDMX is already installed, the new p
    - `fdmx-desktop.exe`
    - `fdmx-nmh.exe`
    - `yt-dlp.exe`
+   - `ffmpeg.exe`
 4. Double-click `fdmx-desktop.exe`.
 
-Do not run the EXE directly from inside the ZIP preview, and do not move only `fdmx-desktop.exe` to another folder. The browser bridge and video downloader need the other two files beside it. Settings still live in your user profile, and WebView2 must be installed.
+Do not run the EXE directly from inside the ZIP preview, and do not move only `fdmx-desktop.exe` to another folder. The browser bridge, video downloader, and media merger need the other three files beside it. Settings still live in your user profile, and WebView2 must be installed.
 
 ## Install the browser extension
 
 The browser extension is optional. It sends links and browser downloads to FDMX.
+
+If you downloaded the all-in-one ZIP, use the `extensions\chrome` or `extensions\firefox` folder instead of extracting a separate extension ZIP.
 
 ### Chrome, Edge, Brave, Vivaldi, or Opera
 
@@ -139,7 +155,7 @@ Firefox temporary add-ons are removed when Firefox restarts. Load the add-on aga
 - **The extension does not show "FDMX running"**: start FDMX, click **Register browser integration** again, then reload the extension.
 - **Browser downloads still open in Chrome**: open the extension popup and enable **Take over browser downloads**.
 - **Load unpacked says the manifest is missing**: select the folder that directly contains `manifest.json`, not its parent folder.
-- **Video downloads ask for FFmpeg**: FFmpeg is optional and only needed for some merged media streams.
+- **Video downloads fail while merging**: install FDMX again. FFmpeg is bundled as `ffmpeg.exe` beside `fdmx-desktop.exe`; do not move only the app EXE to another folder. For the portable build, keep `fdmx-desktop.exe`, `fdmx-nmh.exe`, `yt-dlp.exe`, and `ffmpeg.exe` together.
 
 ## Uninstall
 

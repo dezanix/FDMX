@@ -601,13 +601,8 @@ fn shell_open(path: &Path, reveal: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         if reveal && path.is_file() {
-            let mut arg = std::ffi::OsString::from("/select,");
-            arg.push(path.as_os_str());
-            let mut cmd = std::process::Command::new("explorer.exe");
-            cmd.arg(arg);
-            hidden(&mut cmd);
-            cmd.spawn().map_err(err)?;
-            return Ok(());
+            return tauri_plugin_opener::reveal_item_in_dir(path)
+                .map_err(|e| format!("could not reveal {}: {e}", path.display()));
         }
         if path.is_dir() {
             let mut cmd = std::process::Command::new("explorer.exe");
@@ -930,10 +925,16 @@ async fn ipc_dispatch(
                 });
             }
             req.directory = None;
-            let suggested = req
+            let supplied = req
                 .filename
                 .clone()
-                .filter(|name| !name.trim().is_empty())
+                .filter(|name| !name.trim().is_empty());
+            let supplied_is_strong = supplied.as_deref().is_some_and(|name| {
+                let ext = util::extension_of(name);
+                !ext.is_empty() && ext != "bin"
+            });
+            let fallback = supplied
+                .clone()
                 .or_else(|| {
                     req.title
                         .clone()
@@ -941,6 +942,11 @@ async fn ipc_dispatch(
                         .map(|title| util::sanitize_filename(&title))
                 })
                 .unwrap_or_else(|| util::filename_from_url(&req.url));
+            let suggested = if supplied_is_strong {
+                fallback
+            } else {
+                engine.suggest_filename(&req).await.unwrap_or(fallback)
+            };
             show_main(app);
             let _ = app.emit(
                 "fdmx://rename-download",

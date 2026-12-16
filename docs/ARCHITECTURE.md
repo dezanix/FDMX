@@ -54,8 +54,8 @@ Progress reaches the UI as `fdmx://progress` batches (500 ms) and `fdmx://change
 
 - **Probe**: fetch and parse playlists/manifests, list variants, detect encryption (`EXT-X-KEY`/`ContentProtection`). Encrypted or DRM-protected streams are reported and refused.
 - **Download**: resolve the chosen variant, download init + segments into a resumable parts directory keyed by a SHA-256 signature of the plan, then concatenate. A partial plan change invalidates the old parts.
-- **Optional FFmpeg**: only when `ffmpeg` is found and `auto_remux` is enabled; failures are surfaced, never hidden.
-- **Video pages**: supported site URLs are promoted to `site` downloads and handled by bundled yt-dlp. `probe_media` inspects the page and returns height/width/format choices, capped at 4K, plus an audio-only option. With FFmpeg, yt-dlp merges video+audio to MP4; without FFmpeg it requests one progressive MP4 (or exact format id). Partial files live in `<filename>.fdmxsite/`, and output is renamed using the real extracted extension and title.
+- **Bundled FFmpeg**: `ffmpeg.exe` ships beside the app for remux/convert/merge when `auto_remux` is enabled; failures are surfaced, never hidden. If the file is missing, FDMX reports that explicitly.
+- **Video pages**: supported site URLs are promoted to `site` downloads and handled by bundled yt-dlp. `probe_media` inspects the page and returns height/width/format choices, capped at 4K, plus an audio-only option. Bundled FFmpeg lets yt-dlp merge video+audio to MP4. Partial files live in `<filename>.fdmxsite/`, and output is renamed using the real extracted extension and title.
 
 ## Event contract
 

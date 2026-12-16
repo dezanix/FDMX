@@ -1,7 +1,7 @@
 {
   "name": "fdmx",
   "private": true,
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "FAHIM Download Manager - a premium, lightweight download manager",
   "type": "module",
   "scripts": {
@@ -16,7 +16,8 @@
     "typecheck": "tsc -b",
     "build:nmh": "cargo build -p fdmx-nmh",
     "sidecar": "node scripts/prepare-sidecar.mjs",
-    "ext:build": "node extension/build.mjs"
+    "ext:build": "node extension/build.mjs",
+    "package:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.1.1",

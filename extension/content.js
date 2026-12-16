@@ -5,6 +5,21 @@
 
   const STREAM_RE = /\.(m3u8|mpd)(\?|#|$)/i;
   const AUDIO_RE = /\.(mp3|m4a|aac|flac|ogg|opus|wav)(\?|#|$)/i;
+  const DOWNLOAD_RE =
+    /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|exe|msi|msix|appx|iso|apk|pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|epub|rtf)(\?|#|$)/i;
+  let takeoverEnabled = true;
+  try {
+    chrome.storage.local.get({ takeoverDownloads: true }, (value) => {
+      takeoverEnabled = value.takeoverDownloads !== false;
+    });
+    chrome.storage.onChanged.addListener((changes) => {
+      if (changes.takeoverDownloads) {
+        takeoverEnabled = changes.takeoverDownloads.newValue !== false;
+      }
+    });
+  } catch {
+    // storage is unavailable in some sandboxed frames
+  }
 
   function absolute(url) {
     try {
@@ -113,14 +128,36 @@
     return undefined;
   });
 
+  function anchorFilename(anchor, href) {
+    const explicit = (anchor.getAttribute("download") || "").trim();
+    if (explicit) return explicit;
+    try {
+      const name = decodeURIComponent(new URL(href).pathname.split("/").pop() || "");
+      return /\.[a-z0-9]{2,5}$/i.test(name) ? name : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function isDownloadAnchor(anchor, href) {
+    if (anchor.hasAttribute("download")) return true;
+    return /^https?:/i.test(href) && DOWNLOAD_RE.test(href);
+  }
+
   document.addEventListener(
     "click",
     (event) => {
-      if (!event.altKey || event.button !== 0) return;
+      if (event.button !== 0) return;
       const anchor = event.target?.closest?.("a[href]");
       if (!anchor) return;
       const href = anchor.href;
-      if (!href || href.startsWith("javascript:") || href.startsWith("blob:")) return;
+      if (!href || href.startsWith("javascript:")) return;
+      const manual = event.altKey;
+      if (!manual) {
+        if (!takeoverEnabled || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (!isDownloadAnchor(anchor, href)) return;
+      }
+      if (href.startsWith("blob:") || href.startsWith("data:")) return;
       event.preventDefault();
       event.stopPropagation();
       try {
@@ -129,6 +166,7 @@
           url: href,
           referer: location.href,
           title: anchor.textContent?.trim() || document.title,
+          filename: anchorFilename(anchor, href),
         });
       } catch {
         // ignore

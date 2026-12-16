@@ -135,6 +135,50 @@ impl Engine {
         self.client.read().clone()
     }
 
+    pub async fn suggest_filename(&self, req: &AddDownloadRequest) -> Option<String> {
+        let requested_kind = req.kind.as_deref().unwrap_or("");
+        if requested_kind.is_empty() && site::is_supported_page(&req.url) {
+            return None;
+        }
+        if !matches!(DownloadKind::parse(requested_kind), DownloadKind::Http) {
+            return None;
+        }
+        let settings = self.settings();
+        let ctx = RequestContext {
+            headers: req
+                .headers
+                .as_ref()
+                .map(|h| h.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default(),
+            cookies: req.cookies.clone(),
+            user_agent: req
+                .user_agent
+                .clone()
+                .or_else(|| Some(settings.user_agent.clone())),
+            username: req.username.clone(),
+            password: req.password.clone(),
+            referer: req.referer.clone(),
+        };
+        let client = self.client();
+        let probe = tokio::time::timeout(
+            Duration::from_secs(8),
+            http::probe(&client, &req.url, &ctx, &settings.user_agent),
+        )
+        .await
+        .ok()?
+        .ok()?;
+        let mut name = probe
+            .filename
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| util::filename_from_url(&probe.final_url));
+        name = util::apply_mime_extension(&name, probe.mime.as_deref());
+        let name = util::sanitize_filename(&name);
+        (!name.is_empty()).then_some(name)
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
         self.events.subscribe()
     }
@@ -204,7 +248,7 @@ impl Engine {
         let custom_filename = req
             .filename
             .as_deref()
-            .map(|f| !f.trim().is_empty())
+            .map(|f| !f.trim().is_empty() && !filename_is_weak(f))
             .unwrap_or(false);
         let requested_kind = req.kind.as_deref().unwrap_or("");
         let mut kind = DownloadKind::parse(requested_kind);
@@ -1413,6 +1457,42 @@ impl Engine {
     }
 }
 
+fn filename_is_weak(name: &str) -> bool {
+    let ext = util::extension_of(name);
+    ext.is_empty() || ext == "bin"
+}
+
+fn resolve_http_filename(
+    existing: &str,
+    probe_filename: Option<&str>,
+    probe_mime: Option<&str>,
+    custom: bool,
+    unique: bool,
+    title: Option<&str>,
+) -> String {
+    let weak = filename_is_weak(existing);
+    let probed = probe_filename
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(util::sanitize_filename)
+        .filter(|name| !name.is_empty());
+    let candidate = if weak {
+        probed
+            .or_else(|| {
+                title
+                    .map(str::trim)
+                    .filter(|title| title.len() >= 2)
+                    .map(util::sanitize_filename)
+            })
+            .unwrap_or_else(|| existing.to_string())
+    } else if custom || unique {
+        existing.to_string()
+    } else {
+        probed.unwrap_or_else(|| existing.to_string())
+    };
+    util::sanitize_filename(&util::apply_mime_extension(&candidate, probe_mime))
+}
+
 fn remove_temp_files(dl: &Download) -> Result<()> {
     if let Some(temp) = &dl.temp_path {
         let path = Path::new(temp);
@@ -1655,31 +1735,23 @@ async fn run_http(
         .get("uniqueFilename")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let existing = dl.filename.clone();
-    let existing_ext = util::extension_of(&existing);
-    let weak_name = existing_ext.is_empty() || existing_ext == "bin";
-    let candidate = if custom_filename || unique_filename {
-        existing.clone()
-    } else if let Some(name) = probe.filename.as_deref().filter(|n| !n.trim().is_empty()) {
-        name.to_string()
-    } else if weak_name {
-        meta.get("title")
-            .and_then(|v| v.as_str())
-            .map(|t| t.trim())
-            .filter(|t| t.len() >= 2)
-            .map(util::sanitize_filename)
-            .unwrap_or(existing)
-    } else {
-        existing
-    };
-    let candidate = util::sanitize_filename(&util::apply_mime_extension(
-        &candidate,
+    let candidate = resolve_http_filename(
+        &dl.filename,
+        probe.filename.as_deref(),
         probe.mime.as_deref(),
-    ));
+        custom_filename,
+        unique_filename,
+        meta.get("title").and_then(|v| v.as_str()),
+    );
     if candidate != dl.filename {
-        dl.filename = candidate;
         let dir = PathBuf::from(&dl.directory);
-        dl.file_path = Some(dir.join(&dl.filename).to_string_lossy().to_string());
+        let target = util::unique_path(&dir, &candidate);
+        dl.filename = target
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_string)
+            .unwrap_or(candidate);
+        dl.file_path = Some(target.to_string_lossy().to_string());
         if settings.auto_categorize {
             dl.category = util::categorize(
                 &util::extension_of(&dl.filename),
@@ -2335,5 +2407,76 @@ mod tests {
             Some(dir.join("video (1).mp4").to_str().unwrap())
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn weak_browser_filename_uses_probe_filename() {
+        assert_eq!(
+            resolve_http_filename(
+                "Attachment.bin",
+                Some("invoice.pdf"),
+                Some("application/octet-stream"),
+                false,
+                false,
+                Some("Gmail"),
+            ),
+            "invoice.pdf"
+        );
+    }
+
+    #[test]
+    fn weak_browser_filename_uses_mime_extension() {
+        assert_eq!(
+            resolve_http_filename(
+                "download",
+                None,
+                Some("application/pdf"),
+                false,
+                false,
+                Some("Gmail attachment"),
+            ),
+            "Gmail attachment.pdf"
+        );
+        assert_eq!(
+            resolve_http_filename(
+                "file.bin",
+                None,
+                Some("application/zip"),
+                false,
+                false,
+                None,
+            ),
+            "file.zip"
+        );
+    }
+
+    #[test]
+    fn intentional_filename_is_preserved() {
+        assert_eq!(
+            resolve_http_filename(
+                "My report.pdf",
+                Some("server-name.pdf"),
+                Some("application/pdf"),
+                true,
+                false,
+                None,
+            ),
+            "My report.pdf"
+        );
+    }
+
+    #[test]
+    fn unique_weak_filename_is_corrected() {
+        assert_eq!(
+            resolve_http_filename(
+                "Attachment (1).bin",
+                Some("photo.jpg"),
+                Some("image/jpeg"),
+                false,
+                true,
+                None,
+            ),
+            "photo.jpg"
+        );
     }
 }

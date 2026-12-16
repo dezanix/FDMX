@@ -41,7 +41,7 @@ The usual comparison is **Internet Download Manager (IDM)**. Open-source alterna
 - Real speed, ETA, peak and per-download connection reporting.
 - Queue with priorities, global and per-download speed limits, pause/resume/cancel/retry.
 - HLS (`.m3u8`) and DASH (`.mpd`) detection and download, with clear refusal of encrypted/DRM streams.
-- yt-dlp integration for YouTube, Vimeo, Facebook, Instagram, TikTok, X, SoundCloud and other supported pages; bundled yt-dlp 2026.12.06 keeps real media extensions such as `.mp4`.
+- yt-dlp integration for YouTube, Vimeo, Facebook, Instagram, TikTok, X, SoundCloud and other supported pages; bundled yt-dlp 2026.12.06 keeps real media extensions such as `.mp4`, and bundled FFmpeg merges separate video and audio streams.
 - **Instagram Stories, Instagram highlights, Facebook Stories and Facebook `story.php` links** are recognised as site pages. Login-protected stories need the browser extension (automatic cookies) or the manual Cookies field.
 - Resolution and audio-only picker for supported video pages; the prompt can be disabled in **Settings → Downloads**.
 - **Browser cookie, referer, user-agent and custom header forwarding** for login-protected downloads. The extension attaches cookies automatically; the New Download dialog also accepts manual cookies and headers.
@@ -53,7 +53,7 @@ The usual comparison is **Internet Download Manager (IDM)**. Open-source alterna
 - Open completed files with the default app, reveal them in Explorer, rename both the file on disk and its record, or permanently delete the download and its file from PC.
 - Scheduler for start/pause times, daily windows and speed windows.
 - Categories, history, checksum verification, disk-space preflight.
-- Optional FFmpeg remux/convert/merge — only when FFmpeg is installed; FDMX never pretends it is. For yt-dlp site downloads, FFmpeg enables the best video+audio merge; without it FDMX selects a progressive MP4 when available.
+- Bundled FFmpeg remux/convert/merge for supported media and yt-dlp site downloads. FDMX reports a clear error if the bundled `ffmpeg.exe` is missing; it never pretends the merge succeeded.
 - Dark, responsive React UI with a frameless native window, tray controls and notifications.
 
 ## Feature status
@@ -77,7 +77,7 @@ The usual comparison is **Internet Download Manager (IDM)**. Open-source alterna
 | State | Zustand |
 | Storage | SQLite (WAL), DPAPI-encrypted credentials on Windows |
 | Browser bridge | Manifest V3 extension + native messaging host |
-| Site downloads | yt-dlp 2026.12.06 (bundled) |
+| Site downloads | yt-dlp 2026.12.06 + FFmpeg (bundled) |
 
 ## Repository layout
 

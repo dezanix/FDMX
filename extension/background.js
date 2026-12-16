@@ -137,7 +137,7 @@ function withExtension(title, mime, url) {
   if (!title) return "";
   if (/\.[a-z0-9]{2,5}$/i.test(title)) return title;
   const ext = extensionFor(mime, url);
-  return ext ? `${title}.${ext}` : title;
+  return ext ? `${title}.${ext}` : "";
 }
 
 async function reportMedia(entry) {
@@ -321,6 +321,14 @@ async function download(url, options = {}) {
     } else {
       notify("FDMX", `Download queued: ${response.filename || url}`);
     }
+  } else if (response.appRunning === false && options.allowBrowserFallback !== false) {
+    const fallbackName = options.filename || withExtension(options.title || "", options.mime, url);
+    const fallback = await browserDownload(url, fallbackName);
+    if (fallback.ok) {
+      notify("FDMX is not running", "This download was started in your browser instead.");
+      return { ...response, browserFallback: true };
+    }
+    notify("FDMX could not queue the download", response.error || "Open FDMX and try again.");
   } else {
     notify("FDMX could not queue the download", response.error || "Open FDMX and try again.");
   }
@@ -338,6 +346,21 @@ function realFilename(path) {
   if (!/\.[a-z0-9]{2,5}$/i.test(name)) return "";
   if (/\.(crdownload|tmp|part)$/i.test(name)) return "";
   return name;
+}
+
+function browserDownload(url, filename) {
+  return new Promise((resolve) => {
+    try {
+      const name = basename(filename || "");
+      const safe = realFilename(name) && !/\.bin$/i.test(name) ? name : undefined;
+      chrome.downloads.download({ url, filename: safe, saveAs: false }, (id) => {
+        const error = chrome.runtime.lastError;
+        resolve(error || !id ? { ok: false, error: error?.message || "browser download failed" } : { ok: true, id });
+      });
+    } catch (e) {
+      resolve({ ok: false, error: String(e) });
+    }
+  });
 }
 
 function cancelDownload(id) {
@@ -373,7 +396,6 @@ async function takeOverBrowserDownload(item) {
     return;
   }
 
-  await cancelDownload(item.id);
   const tab = await tabInfo(item.tabId);
   const pageUrl = tab?.url || item.referrer || item.url;
   const name = realFilename(item.filename);
@@ -381,25 +403,27 @@ async function takeOverBrowserDownload(item) {
   const mediaDownload =
     /^(video|audio)\//i.test(mime) ||
     /\.(mp4|m4v|webm|mkv|mov|m4a|mp3|aac|flac|ogg|opus|wav)(\?|#|$)/i.test(item.url);
-  if (mediaDownload && isVideoPage(pageUrl)) {
-    await download(pageUrl, {
-      referer: item.referrer || pageUrl,
-      pageUrl,
-      title: tab?.title || name || basename(pageUrl),
-      cookies: await cookiesFor(pageUrl),
-      forceSite: true,
-    });
-    return;
-  }
-  await download(item.url, {
-    referer: item.referrer || pageUrl,
-    pageUrl,
-    title: tab?.title || name || basename(item.url),
-    filename: name,
-    mime,
-    kind: kindFor(item.url, mime),
-    cookies: await cookiesFor(item.url),
-  });
+  const response =
+    mediaDownload && isVideoPage(pageUrl)
+      ? await download(pageUrl, {
+          referer: item.referrer || pageUrl,
+          pageUrl,
+          title: tab?.title || name || basename(pageUrl),
+          cookies: await cookiesFor(pageUrl),
+          forceSite: true,
+          allowBrowserFallback: false,
+        })
+      : await download(item.url, {
+          referer: item.referrer || pageUrl,
+          pageUrl,
+          title: tab?.title || name || basename(item.url),
+          filename: name,
+          mime,
+          kind: kindFor(item.url, mime),
+          cookies: await cookiesFor(item.url),
+          allowBrowserFallback: false,
+        });
+  if (response?.ok) await cancelDownload(item.id);
 }
 
 // A browser download is cancelled only after the desktop app confirms it is
@@ -573,6 +597,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       referer: sender?.tab?.url || message.referer || "",
       pageUrl: sender?.tab?.url || message.pageUrl || message.referer || "",
       title: message.title || "",
+      filename: message.filename || "",
       kind: message.kind || "",
       mime: message.mime || "",
     }).then(sendResponse);
