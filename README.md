@@ -49,7 +49,7 @@ The usual comparison is **Internet Download Manager (IDM)**. Open-source alterna
 - **Optional clipboard monitoring**: when enabled, copying an `http(s)` link while FDMX is focused shows a one-click “Add” prompt.
 - **Built-in update checker** against GitHub Releases. Downloads are verified with the release SHA-256 checksum before the installer opens.
 - Browser integration over Chrome/Firefox native messaging: send links, Alt+click links, collect detected media, and take over normal browser downloads (toggle in the popup).
-- Downloads always go to the default folder, and browser downloads ask only for the file name. Duplicate names are saved as `name (1).ext` automatically.
+- Downloads always go to the default folder, and browser downloads ask only for the file name — prefilled from the server's `Content-Disposition` name or the final redirect URL, with the extension corrected from the response MIME type. Duplicate names are saved as `name (1).ext` automatically.
 - Open completed files with the default app, reveal them in Explorer, rename both the file on disk and its record, or permanently delete the download and its file from PC.
 - Scheduler for start/pause times, daily windows and speed windows.
 - Categories, history, checksum verification, disk-space preflight.
