@@ -658,6 +658,28 @@ impl Db {
         Ok(())
     }
 
+    pub fn get_app_flag(&self, key: &str) -> Result<bool> {
+        let conn = self.conn.lock();
+        let value: Option<String> = conn
+            .query_row(
+                "SELECT value FROM application_settings WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(value.as_deref() == Some("1"))
+    }
+
+    pub fn set_app_flag(&self, key: &str, enabled: bool) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO application_settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, if enabled { "1" } else { "0" }],
+        )?;
+        Ok(())
+    }
+
     pub fn set_meta(&self, download_id: &str, key: &str, value: &str) -> Result<()> {
         let conn = self.conn.lock();
         conn.execute(

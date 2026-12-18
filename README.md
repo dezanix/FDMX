@@ -41,19 +41,20 @@ The usual comparison is **Internet Download Manager (IDM)**. Open-source alterna
 - Real speed, ETA, peak and per-download connection reporting.
 - Queue with priorities, global and per-download speed limits, pause/resume/cancel/retry.
 - HLS (`.m3u8`) and DASH (`.mpd`) detection and download, with clear refusal of encrypted/DRM streams.
-- yt-dlp integration for YouTube, Vimeo, Facebook, Instagram, TikTok, X, SoundCloud and other supported pages; bundled yt-dlp 2026.12.06 keeps real media extensions such as `.mp4`, and bundled FFmpeg merges separate video and audio streams.
+- yt-dlp integration for YouTube, Vimeo, Facebook, Instagram, TikTok, X, SoundCloud and other supported pages. FDMX detects `yt-dlp` and `ffmpeg` from `PATH` at runtime, keeps real media extensions such as `.mp4`, and merges separate video and audio streams. If either tool is missing, a popup shows copyable one-line `winget` install commands and lets you re-detect after installing.
 - **Instagram Stories, Instagram highlights, Facebook Stories and Facebook `story.php` links** are recognised as site pages. Login-protected stories need the browser extension (automatic cookies) or the manual Cookies field.
 - Resolution and audio-only picker for supported video pages; the prompt can be disabled in **Settings → Downloads**.
 - **Browser cookie, referer, user-agent and custom header forwarding** for login-protected downloads. The extension attaches cookies automatically; the New Download dialog also accepts manual cookies and headers.
 - **Proxy support** for HTTP and SOCKS proxies, applied to the download engine and yt-dlp site downloads.
 - **Optional clipboard monitoring**: when enabled, copying an `http(s)` link while FDMX is focused shows a one-click “Add” prompt.
 - **Built-in update checker** against GitHub Releases. Downloads are verified with the release SHA-256 checksum before the installer opens.
-- Browser integration over Chrome/Firefox native messaging: send links, Alt+click links, collect detected media, and take over normal browser downloads (toggle in the popup).
+- Browser integration over Chrome/Firefox native messaging: send links, Alt+click links, collect detected media, and take over normal browser downloads (toggle in the popup). The native messaging host is registered automatically on first launch; **Settings → Browser integration** can re-register or unregister it.
+- Starts with Windows by default and stays minimized in the system tray on startup launches without showing the main window. Manual launches use the **On manual launch** preference.
 - Downloads always go to the default folder, and browser downloads ask only for the file name — prefilled from the server's `Content-Disposition` name or the final redirect URL, with the extension corrected from the response MIME type. Duplicate names are saved as `name (1).ext` automatically.
 - Open completed files with the default app, reveal them in Explorer, rename both the file on disk and its record, or permanently delete the download and its file from PC.
 - Scheduler for start/pause times, daily windows and speed windows.
 - Categories, history, checksum verification, disk-space preflight.
-- Bundled FFmpeg remux/convert/merge for supported media and yt-dlp site downloads. FDMX reports a clear error if the bundled `ffmpeg.exe` is missing; it never pretends the merge succeeded.
+- Runtime-detected FFmpeg remux/convert/merge for supported media and yt-dlp site downloads. When `ffmpeg` or `yt-dlp` is unavailable, FDMX shows install commands and never pretends a merge succeeded.
 - Dark, responsive React UI with a frameless native window, tray controls and notifications.
 
 ## Feature status
@@ -77,7 +78,7 @@ The usual comparison is **Internet Download Manager (IDM)**. Open-source alterna
 | State | Zustand |
 | Storage | SQLite (WAL), DPAPI-encrypted credentials on Windows |
 | Browser bridge | Manifest V3 extension + native messaging host |
-| Site downloads | yt-dlp 2026.12.06 + FFmpeg (bundled) |
+| Site downloads | yt-dlp + FFmpeg (detected from `PATH` at runtime) |
 
 ## Repository layout
 
@@ -93,7 +94,7 @@ docs                  Install, build, extension and architecture guides
 
 ## Quick start (development)
 
-Prerequisites: Windows 10/11 x64, Node 20+, Rust stable (MSVC toolchain), WebView2 (included with Windows 11).
+Prerequisites: Windows 10/11 x64, Node 20+, Rust stable (MSVC toolchain), WebView2 (included with Windows 11). For site-video downloads and media merging, install `yt-dlp` and FFmpeg (for example `winget install --id yt-dlp.yt-dlp -e` and `winget install --id Gyan.FFmpeg -e`); FDMX detects them at runtime.
 
 ```powershell
 $env:Path="$env:USERPROFILE\.cargo\bin;$env:Path"
@@ -112,7 +113,7 @@ Outputs are under `target/release/bundle/`.
 
 ## Browser integration
 
-1. Open FDMX → **Settings → Browser integration → Register**.
+1. Start FDMX. The native messaging host is registered automatically on first launch. If needed, use **Settings → Browser integration → Register** to re-register it.
 2. Load the extension:
    - Chrome/Edge/Brave/Vivaldi: `chrome://extensions` → Developer mode → Load unpacked → `extension/dist/chrome`.
    - Firefox: `about:debugging` → This Firefox → Load Temporary Add-on → `extension/dist/firefox/manifest.json`.
@@ -134,12 +135,12 @@ See [docs/EXTENSION_SETUP.md](docs/EXTENSION_SETUP.md) for details and troublesh
 
 ```powershell
 $env:Path="$env:USERPROFILE\.cargo\bin;$env:Path"
-npm run test          # 58 engine/database/media/site/update tests
+npm run test          # Rust workspace tests
 npm run typecheck     # TypeScript project build
 npm run build         # production frontend bundle
 ```
 
-The engine was also verified end-to-end through the app's named pipe: an 8 MB range-capable download completed with a matching SHA-256, a real browser-host `ping` round-trip succeeded, bundled yt-dlp downloaded and merged a YouTube video to a real `.mp4`, and browser download takeover cancelled Chrome only after FDMX accepted the download.
+The engine was also verified end-to-end through the app's named pipe: an 8 MB range-capable download completed with a matching SHA-256, a real browser-host `ping` round-trip succeeded, runtime yt-dlp downloaded and merged a YouTube video to a real `.mp4`, and browser download takeover cancelled Chrome only after FDMX accepted the download.
 
 ## Data and privacy
 

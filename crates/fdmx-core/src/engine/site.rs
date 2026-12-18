@@ -7,6 +7,7 @@
 use crate::engine::http::RequestContext;
 use crate::engine::manager::{Engine, TaskHandle};
 use crate::engine::segmented;
+use crate::engine::tools;
 use crate::error::{Error, Result};
 use crate::models::{Download, MediaProbe, MediaVariant, Settings};
 use crate::util;
@@ -25,42 +26,9 @@ pub struct YtDlp {
     pub version: String,
 }
 
-#[cfg(windows)]
-fn hide_console(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn hide_console(_cmd: &mut std::process::Command) {}
-
 pub fn find(hint_dirs: &[PathBuf]) -> Option<YtDlp> {
-    let exe_name = if cfg!(windows) {
-        "yt-dlp.exe"
-    } else {
-        "yt-dlp"
-    };
-    let mut candidates: Vec<PathBuf> = hint_dirs.iter().map(|d| d.join(exe_name)).collect();
-    candidates.push(PathBuf::from(exe_name));
-
-    for candidate in candidates {
-        let mut cmd = std::process::Command::new(&candidate);
-        cmd.arg("--version")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        hide_console(&mut cmd);
-        if let Ok(output) = cmd.output() {
-            if output.status.success() {
-                let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                return Some(YtDlp {
-                    path: candidate,
-                    version,
-                });
-            }
-        }
-    }
-    None
+    tools::find_tool("yt-dlp", hint_dirs, &["--version"])
+        .map(|(path, version)| YtDlp { path, version })
 }
 
 const VIDEO_HOSTS: &[&str] = &[
@@ -89,9 +57,11 @@ const VIDEO_HOSTS: &[&str] = &[
 ];
 
 const PAGE_SKIP_EXT: &[&str] = &[
-    "mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "wmv", "ts", "mp3", "m4a", "aac", "flac",
-    "ogg", "opus", "wav", "zip", "rar", "7z", "pdf", "exe", "msi", "iso", "jpg", "jpeg", "png",
-    "gif", "webp",
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "wmv", "ts", "mpg", "mpeg", "3gp", "mp3",
+    "m4a", "aac", "flac", "ogg", "opus", "wav", "m3u8", "mpd", "zip", "rar", "7z", "tar", "gz",
+    "tgz", "bz2", "xz", "zst", "pdf", "exe", "msi", "dmg", "deb", "rpm", "apk", "iso", "jpg",
+    "jpeg", "png", "gif", "webp", "svg", "txt", "json", "xml", "csv", "doc", "docx", "xls",
+    "xlsx", "ppt", "pptx",
 ];
 
 fn host_matches(host: &str, suffix: &str) -> bool {
@@ -179,6 +149,31 @@ pub fn is_supported_page(url: &str) -> bool {
 fn prefix_is_video_path(path: &str, prefix: &str) -> bool {
     if prefix == "/" {
         return path.trim_matches('/').contains('/') || path.trim_matches('/').len() >= 6;
+    }
+    true
+}
+
+/// Broader fallback check used only after a normal media probe finds an HTML
+/// page. It never runs for direct file extensions and is always paired with a
+/// failed-yt-dlp fallback by the caller.
+pub fn is_page_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return false;
+    }
+    let path = parsed.path().to_ascii_lowercase();
+    let ext = Path::new(path.trim_end_matches('/'))
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+    if PAGE_SKIP_EXT.contains(&ext) {
+        return false;
+    }
+    let trimmed = path.trim_matches('/');
+    if trimmed.is_empty() && parsed.query().map_or(true, str::is_empty) {
+        return false;
     }
     true
 }
@@ -882,6 +877,17 @@ mod tests {
         ));
         assert!(!is_supported_page("https://youtu.be/video.mp4"));
         assert!(!is_supported_page("https://example.com/file.zip"));
+    }
+
+    #[test]
+    fn fallback_page_url_accepts_pages_but_not_files_or_homepages() {
+        assert!(is_page_url("https://example.com/watch/123"));
+        assert!(is_page_url("https://example.com/video?id=123"));
+        assert!(!is_page_url("https://example.com/"));
+        assert!(!is_page_url("https://example.com/video.mp4"));
+        assert!(!is_page_url("https://example.com/video.m3u8"));
+        assert!(!is_page_url("https://example.com/archive.zip"));
+        assert!(!is_page_url("ftp://example.com/watch"));
     }
 
     #[test]

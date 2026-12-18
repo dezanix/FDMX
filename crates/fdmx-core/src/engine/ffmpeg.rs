@@ -1,13 +1,7 @@
+use crate::engine::tools;
 use crate::error::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-
-fn find_on_path(name: &str) -> Option<PathBuf> {
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-}
 
 #[derive(Debug, Clone)]
 pub struct Ffmpeg {
@@ -15,46 +9,10 @@ pub struct Ffmpeg {
     pub version: String,
 }
 
-#[cfg(windows)]
-fn hide_console(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-fn hide_console(_cmd: &mut std::process::Command) {}
-
-/// Detects a usable FFmpeg binary from PATH or a bundled sidecar directory.
+/// Detects a usable FFmpeg binary from the app directory, PATH or common
+/// package-manager locations.
 pub fn find(hint_dirs: &[PathBuf]) -> Option<Ffmpeg> {
-    let exe_name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let mut candidates: Vec<PathBuf> = hint_dirs.iter().map(|d| d.join(exe_name)).collect();
-    if let Some(on_path) = find_on_path(exe_name) {
-        candidates.push(on_path);
-    }
-
-    for candidate in candidates {
-        let mut cmd = std::process::Command::new(&candidate);
-        cmd.arg("-version")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        hide_console(&mut cmd);
-        if let Ok(output) = cmd.output() {
-            if output.status.success() {
-                let text = String::from_utf8_lossy(&output.stdout).to_string();
-                let version = text.lines().next().unwrap_or("ffmpeg").trim().to_string();
-                return Some(Ffmpeg {
-                    path: candidate,
-                    version,
-                });
-            }
-        }
-    }
-    None
+    tools::find_tool("ffmpeg", hint_dirs, &["-version"]).map(|(path, version)| Ffmpeg { path, version })
 }
 
 async fn run(ffmpeg: &Path, args: &[String]) -> Result<()> {

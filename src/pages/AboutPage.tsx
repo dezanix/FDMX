@@ -53,6 +53,7 @@ export function AboutPage() {
       `Free space: ${bytes(info?.freeSpace ?? 0)}`,
       `Library: ${info?.totalFiles ?? 0} files · ${bytes(info?.totalDownloaded ?? 0)}`,
       `FFmpeg: ${info?.ffmpegAvailable ? info.ffmpegPath : "not available"}`,
+      `yt-dlp: ${info?.ytdlpAvailable ? info.ytdlpPath : "not available"}`,
       `Engine: Rust + Tauri 2 · React 18`,
     ].join("\n");
     try {
@@ -116,12 +117,13 @@ export function AboutPage() {
             <div className="mt-1.5 text-[9px] uppercase tracking-[0.18em] text-subtle">Crafted with care</div>
           </div>
         </div>
-        <div className="relative grid grid-cols-2 gap-px border-t border-[var(--border)] bg-[var(--border)] sm:grid-cols-4">
+        <div className="relative grid grid-cols-2 gap-px border-t border-[var(--border)] bg-[var(--border)] sm:grid-cols-5">
           {[
             { label: "Files managed", value: String(info?.totalFiles ?? 0) },
             { label: "Downloaded", value: bytes(info?.totalDownloaded ?? 0) },
             { label: "Free space", value: bytes(info?.freeSpace ?? 0) },
             { label: "FFmpeg", value: info?.ffmpegAvailable ? "available" : "optional" },
+            { label: "yt-dlp", value: info?.ytdlpAvailable ? "available" : "optional" },
           ].map((s) => (
             <div key={s.label} className="bg-[var(--panel)] px-4 py-3">
               <div className="font-display text-[17px] font-semibold text-[var(--text)] tabular">{s.value}</div>
@@ -164,6 +166,7 @@ export function AboutPage() {
               <InfoRow label="Interface" value="React 18 · Tauri 2" />
               <InfoRow label="Storage" value="SQLite (WAL)" />
               <InfoRow label="FFmpeg" value={info?.ffmpegAvailable ? "detected" : "not installed"} />
+              <InfoRow label="yt-dlp" value={info?.ytdlpAvailable ? "detected" : "not installed"} />
               <InfoRow label="Download folder" value={info?.downloadDir ?? "—"} mono />
             </div>
           </div>
@@ -228,7 +231,7 @@ export function AboutPage() {
               <h3 className="text-[12.5px] font-semibold text-[var(--text)]">Credits</h3>
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-muted">
-              Built with Rust, Tauri, React, Tailwind CSS, rusqlite, reqwest and FFmpeg (optional).
+              Built with Rust, Tauri, React, Tailwind CSS, rusqlite, and reqwest. FFmpeg and yt-dlp are optional runtime-detected tools.
               Interface typefaces: Inter and Space Grotesk. Icons: Lucide.
             </p>
             <div className="mt-3 rounded-xl border border-[rgb(var(--accent)/0.3)] bg-[rgb(var(--accent)/0.07)] px-3 py-2.5">
@@ -239,8 +242,10 @@ export function AboutPage() {
               <div className="mt-0.5 text-[9.5px] text-subtle">FAHIM DOWNLOAD MANAGER · FDMX</div>
             </div>
             <div className="mt-3 flex items-center gap-1.5 text-[9px] text-subtle">
-              <span className={`h-1.5 w-1.5 rounded-full ${info?.ffmpegAvailable ? "bg-emerald-400" : "bg-slate-500"}`} />
-              {info?.ffmpegAvailable ? "Media processing ready" : "Install FFmpeg for media remux"}
+              <span className={`h-1.5 w-1.5 rounded-full ${info?.ffmpegAvailable && info?.ytdlpAvailable ? "bg-emerald-400" : "bg-amber-400"}`} />
+              {info?.ffmpegAvailable && info?.ytdlpAvailable
+                ? "FFmpeg and yt-dlp detected"
+                : "Install FFmpeg and yt-dlp in Settings → Media"}
             </div>
           </div>
         </div>

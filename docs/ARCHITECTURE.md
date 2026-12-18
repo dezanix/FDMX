@@ -28,14 +28,15 @@ Browser extension ──native messaging──▶ fdmx-nmh ──named pipe─�
   - `engine/segmented.rs`: range planning, parallel segment transfer with `pwrite`, resume, retry/backoff, single-stream fallback.
   - `engine/manager.rs`: queue dispatch, concurrency limits, pause/resume/cancel/retry, progress ticker, scheduler loop, notifications, detected media.
   - `engine/media_dl.rs`: HLS/DASH part download, resume signature, concatenation, optional remux.
-  - `engine/site.rs`: yt-dlp discovery, supported video-page detection, yt-dlp process control, progress/title/file parsing, final real-extension naming.
-- `engine/torrent.rs`: librqbit session/options, magnet and `.torrent` sources, metadata/file selection, peer/seed stats, destination resolution and seed-ratio helpers.
-  - `engine/ffmpeg.rs`: FFmpeg discovery and explicit convert/merge operations.
+  - `engine/site.rs`: supported video-page detection, yt-dlp process control, progress/title/file parsing, final real-extension naming.
+  - `engine/tools.rs`: shared runtime detection for FFmpeg and yt-dlp (`PATH` plus Windows App Paths/registry fallback), install commands, and tool-status reporting.
+  - `engine/torrent.rs`: librqbit session/options, magnet and `.torrent` sources, metadata/file selection, peer/seed stats, destination resolution and seed-ratio helpers.
+  - `engine/ffmpeg.rs`: explicit convert/merge operations using the runtime-detected FFmpeg.
   - `media/hls.rs`, `media/dash.rs`: hand-written playlist/manifest parsing (variants, audio renditions, segment templates/lists, encryption detection).
   - `speed.rs`: rolling speed meter and token-bucket rate limiter.
   - `secret.rs`: Windows DPAPI credential encryption.
-- **`crates/fdmx-nmh`** — stdio native-messaging host with 4-byte little-endian framing; also `--register`, `--unregister`, `--print-manifest`.
-- **`src-tauri`** — Tauri commands matching `src/lib/api.ts`, event forwarding, tray, single-instance, autostart, notifications, directory dialog, named-pipe server.
+- **`crates/fdmx-nmh`** — stdio native-messaging host with 4-byte little-endian framing; also `--register`, `--unregister`, `--print-manifest`. The desktop shell runs `--register` automatically on first launch.
+- **`src-tauri`** — Tauri commands matching `src/lib/api.ts`, event forwarding, tray, single-instance, autostart with `--autostart`, notifications, directory dialog, named-pipe server. Autostart launches start hidden in the tray; manual launches follow the `startup_behavior` setting.
 - **`src`** — React application. `lib/store.ts` holds downloads/progress/settings; `App.tsx` wires the `fdmx://*` event contract.
 - **`extension`** — MV3 extension (service worker on Chromium, background scripts on Firefox).
 
@@ -54,8 +55,8 @@ Progress reaches the UI as `fdmx://progress` batches (500 ms) and `fdmx://change
 
 - **Probe**: fetch and parse playlists/manifests, list variants, detect encryption (`EXT-X-KEY`/`ContentProtection`). Encrypted or DRM-protected streams are reported and refused.
 - **Download**: resolve the chosen variant, download init + segments into a resumable parts directory keyed by a SHA-256 signature of the plan, then concatenate. A partial plan change invalidates the old parts.
-- **Bundled FFmpeg**: `ffmpeg.exe` ships beside the app for remux/convert/merge when `auto_remux` is enabled; failures are surfaced, never hidden. If the file is missing, FDMX reports that explicitly.
-- **Video pages**: supported site URLs are promoted to `site` downloads and handled by bundled yt-dlp. `probe_media` inspects the page and returns height/width/format choices, capped at 4K, plus an audio-only option. Bundled FFmpeg lets yt-dlp merge video+audio to MP4. Partial files live in `<filename>.fdmxsite/`, and output is renamed using the real extracted extension and title.
+- **Runtime FFmpeg**: FFmpeg is detected from `PATH` (with registry fallback) for remux/convert/merge when `auto_remux` is enabled; failures are surfaced, never hidden. If the tool is missing, FDMX reports that explicitly and offers copyable `winget` install commands.
+- **Video pages**: page-like URLs are handled by runtime-detected yt-dlp when direct probing returns HTML. `probe_media` inspects the page and returns height/width/format choices, capped at 4K, plus an audio-only option. FFmpeg lets yt-dlp merge video+audio to MP4 when available. Partial files live in `<filename>.fdmxsite/`, and output is renamed using the real extracted extension and title.
 
 ## Event contract
 
@@ -97,4 +98,4 @@ Progress reaches the UI as `fdmx://progress` batches (500 ms) and `fdmx://change
 - Credentials encrypted at rest with DPAPI; secrets are never logged.
 - Encrypted HLS/DASH and DRM are explicitly rejected instead of producing broken files.
 - yt-dlp runs locally with a hidden console; FDMX passes only the requested URL, optional cookies/referer/user-agent, proxy and output directory.
-- UI buttons perform real actions; unavailable capabilities (for example FFmpeg) are reported as unavailable.
+- UI buttons perform real actions; unavailable capabilities (for example FFmpeg or yt-dlp) are reported as unavailable with copyable install commands.

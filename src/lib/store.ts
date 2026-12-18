@@ -12,6 +12,7 @@ import type {
   SchedulerTask,
   Settings,
   SystemInfo,
+  ToolsStatus,
 } from "./types";
 
 export type PageKey =
@@ -56,6 +57,8 @@ interface AppState {
   totalSpeed: number;
   speedHistory: { t: number; v: number }[];
   info: SystemInfo | null;
+  tools: ToolsStatus | null;
+  toolsOpen: boolean;
   settings: Settings | null;
   categories: Category[];
   scheduler: SchedulerTask[];
@@ -79,6 +82,8 @@ interface AppState {
   openRename: (req: RenameRequest) => void;
   closeRename: () => void;
   refreshInfo: () => Promise<void>;
+  refreshTools: () => Promise<ToolsStatus>;
+  setToolsOpen: (open: boolean) => void;
   refreshDownloads: () => Promise<void>;
   refreshMedia: () => Promise<void>;
   refreshScheduler: () => Promise<void>;
@@ -106,6 +111,8 @@ export const useApp = create<AppState>((set, get) => ({
   totalSpeed: 0,
   speedHistory: [],
   info: null,
+  tools: null,
+  toolsOpen: false,
   settings: null,
   categories: [],
   scheduler: [],
@@ -121,7 +128,7 @@ export const useApp = create<AppState>((set, get) => ({
 
   init: async () => {
     try {
-      const [downloads, info, settings, categories, scheduler, detected, history] =
+      const [downloads, info, settings, categories, scheduler, detected, history, tools] =
         await Promise.all([
           api.listDownloads(),
           api.info(),
@@ -130,10 +137,13 @@ export const useApp = create<AppState>((set, get) => ({
           api.scheduler(),
           api.detectedMedia(),
           api.history(200),
+          api.toolsStatus(),
         ]);
       set({
         downloads,
         info,
+        tools,
+        toolsOpen: !tools.allAvailable,
         settings,
         categories,
         scheduler,
@@ -167,6 +177,18 @@ export const useApp = create<AppState>((set, get) => ({
       /* ignore */
     }
   },
+  refreshTools: async () => {
+    try {
+      const tools = await api.refreshTools();
+      set({ tools, toolsOpen: !tools.allAvailable });
+      void get().refreshInfo();
+      return tools;
+    } catch (e) {
+      void get().toast("Could not check tools", String(e), "error");
+      throw e;
+    }
+  },
+  setToolsOpen: (toolsOpen) => set({ toolsOpen }),
   refreshDownloads: async () => {
     try {
       const downloads = await api.listDownloads();

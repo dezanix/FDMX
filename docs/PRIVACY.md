@@ -29,17 +29,17 @@ FDMX connects only as needed to perform the actions you request:
   user agent contains only the FDMX version.
 - Torrent downloads connect to trackers, the DHT and peers. If you enable seeding,
   FDMX uploads torrent pieces to other peers until the configured ratio is reached.
-- Site downloads use bundled yt-dlp and contact the supported site. Those sites
-  have their own privacy policies.
+- Site downloads use the yt-dlp installed on your PC and contact the supported
+  site. Those sites have their own privacy policies.
 
 Outside the torrent transfers you request, FDMX never uploads your downloaded files,
 cookies, credentials, or download history to the maintainer.
 
 ## Third-party components
 
-FDMX bundles yt-dlp, uses librqbit for BitTorrent transfers, and uses other
-open-source libraries and fonts. Their licenses and privacy practices apply to
-their respective functionality.
+FDMX uses yt-dlp and FFmpeg when installed separately on your PC, uses librqbit
+for BitTorrent transfers, and uses other open-source libraries and fonts. Their
+licenses and privacy practices apply to their respective functionality.
 
 ## Changes and contact
 

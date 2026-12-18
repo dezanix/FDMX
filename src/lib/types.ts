@@ -273,7 +273,23 @@ export interface SystemInfo {
   totalFiles: number;
   ffmpegAvailable: boolean;
   ffmpegPath?: string | null;
+  ytdlpAvailable: boolean;
+  ytdlpPath?: string | null;
   platform: string;
+}
+
+export interface ToolInfo {
+  name: string;
+  available: boolean;
+  path?: string | null;
+  version?: string | null;
+  installCommand: string;
+}
+
+export interface ToolsStatus {
+  ffmpeg: ToolInfo;
+  ytDlp: ToolInfo;
+  allAvailable: boolean;
 }
 
 export interface UpdateInfo {

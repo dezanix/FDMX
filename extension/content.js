@@ -5,8 +5,8 @@
 
   const STREAM_RE = /\.(m3u8|mpd)(\?|#|$)/i;
   const AUDIO_RE = /\.(mp3|m4a|aac|flac|ogg|opus|wav)(\?|#|$)/i;
-  const DOWNLOAD_RE =
-    /\.(zip|rar|7z|tar|gz|tgz|bz2|xz|exe|msi|msix|appx|iso|apk|pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|epub|rtf)(\?|#|$)/i;
+  const FILE_EXT_RE = /\.[a-z0-9][a-z0-9+_]{0,15}$/i;
+  const PAGE_EXT_RE = /\.(html?|xhtml|shtml|php\d?|aspx?|jsp|cgi)$/i;
   let takeoverEnabled = true;
   try {
     chrome.storage.local.get({ takeoverDownloads: true }, (value) => {
@@ -133,7 +133,7 @@
     if (explicit) return explicit;
     try {
       const name = decodeURIComponent(new URL(href).pathname.split("/").pop() || "");
-      return /\.[a-z0-9]{2,5}$/i.test(name) ? name : "";
+      return FILE_EXT_RE.test(name) ? name : "";
     } catch {
       return "";
     }
@@ -141,7 +141,13 @@
 
   function isDownloadAnchor(anchor, href) {
     if (anchor.hasAttribute("download")) return true;
-    return /^https?:/i.test(href) && DOWNLOAD_RE.test(href);
+    if (!/^https?:/i.test(href)) return false;
+    try {
+      const path = new URL(href).pathname;
+      return FILE_EXT_RE.test(path) && !PAGE_EXT_RE.test(path);
+    } catch {
+      return false;
+    }
   }
 
   document.addEventListener(

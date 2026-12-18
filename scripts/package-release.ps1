@@ -67,11 +67,6 @@ Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root "docs\INSTALL.md") -Destination $stage
 Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination $stage
 
-$licenses = Join-Path $stage "licenses"
-New-Item -ItemType Directory -Force -Path $licenses | Out-Null
-Copy-Item -LiteralPath (Join-Path $root "src-tauri\binaries\ffmpeg-LICENSE.txt") -Destination $licenses
-Copy-Item -LiteralPath (Join-Path $root "src-tauri\binaries\THIRD_PARTY_NOTICES.md") -Destination $licenses
-
 if ($IncludePortable) {
     $portable = Join-Path $root "target\portable\FDMX-portable.zip"
     if (-not (Test-Path -LiteralPath $portable)) {
@@ -89,4 +84,4 @@ if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
 
 Write-Host "Release package ready: $zip"
-Write-Host "Contents: installer, Chrome/Firefox extensions, install guide, licenses."
+Write-Host "Contents: installer, Chrome/Firefox extensions, install guide."

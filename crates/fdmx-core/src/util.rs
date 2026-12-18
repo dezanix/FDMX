@@ -190,21 +190,53 @@ pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
         "application/zip" => "zip",
         "application/x-7z-compressed" => "7z",
         "application/x-rar-compressed" | "application/vnd.rar" => "rar",
+        "application/x-tar" => "tar",
+        "application/gzip" | "application/x-gzip" => "gz",
+        "application/x-xz" => "xz",
+        "application/x-bzip2" => "bz2",
+        "application/zstd" => "zst",
         "application/vnd.apple.mpegurl" | "application/x-mpegurl" => "m3u8",
         "application/dash+xml" => "mpd",
+        "application/epub+zip" => "epub",
+        "application/rtf" => "rtf",
+        "application/json" => "json",
+        "application/xml" | "text/xml" => "xml",
+        "text/html" | "application/xhtml+xml" => "html",
+        "text/plain" => "txt",
+        "text/csv" => "csv",
+        "image/svg+xml" => "svg",
+        "application/vnd.android.package-archive" => "apk",
+        "application/x-msdownload" | "application/vnd.microsoft.portable-executable" => "exe",
+        "application/x-apple-diskimage" => "dmg",
+        "application/x-debian-package" => "deb",
+        "application/x-rpm" => "rpm",
+        "application/wasm" => "wasm",
         _ => return None,
     };
     Some(ext)
 }
 
+/// Returns true when `ext` (without leading dot, lower-case) is a plausible
+/// file extension rather than an empty/placeholder one. Kept deliberately
+/// broad so uncommon video, archive, document and software formats are not
+/// renamed to `.bin`.
+pub fn is_usable_extension(ext: &str) -> bool {
+    !ext.is_empty()
+        && ext != "bin"
+        && ext.len() <= 32
+        && ext
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+'))
+}
+
+pub fn has_usable_extension(name: &str) -> bool {
+    is_usable_extension(&extension_of(name))
+}
+
 pub fn apply_mime_extension(name: &str, mime: Option<&str>) -> String {
     let mut name = name.trim().to_string();
     let ext = extension_of(&name);
-    let usable_ext = !ext.is_empty()
-        && ext != "bin"
-        && ext.len() <= 5
-        && ext.chars().all(|c| c.is_ascii_alphanumeric());
-    if usable_ext {
+    if is_usable_extension(&ext) {
         return name;
     }
     if ext == "bin" && name.to_ascii_lowercase().ends_with(".bin") {
@@ -394,7 +426,8 @@ mod tests {
         assert_eq!(extension_for_mime("video/mp4"), Some("mp4"));
         assert_eq!(extension_for_mime("video/mp4; codecs=avc1"), Some("mp4"));
         assert_eq!(extension_for_mime("AUDIO/MPEG"), Some("mp3"));
-        assert_eq!(extension_for_mime("text/plain"), None);
+        assert_eq!(extension_for_mime("text/plain"), Some("txt"));
+        assert_eq!(extension_for_mime("text/html; charset=utf-8"), Some("html"));
     }
 
     #[test]
@@ -412,6 +445,16 @@ mod tests {
             "movie.mkv"
         );
         assert_eq!(apply_mime_extension("weird.bin", None), "weird.bin");
+    }
+
+    #[test]
+    fn accepts_long_and_uncommon_extensions() {
+        assert!(has_usable_extension("archive.tar.zst"));
+        assert!(has_usable_extension("video.av1"));
+        assert!(has_usable_extension("file.gnumeric"));
+        assert!(!has_usable_extension("download.bin"));
+        assert!(!has_usable_extension("download"));
+        assert_eq!(apply_mime_extension("download", Some("text/html")), "download.html");
     }
 
     #[test]

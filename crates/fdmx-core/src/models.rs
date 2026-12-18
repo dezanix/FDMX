@@ -375,6 +375,10 @@ pub struct SystemInfo {
     pub total_files: u64,
     pub ffmpeg_available: bool,
     pub ffmpeg_path: Option<String>,
+    #[serde(default)]
+    pub ytdlp_available: bool,
+    #[serde(default)]
+    pub ytdlp_path: Option<String>,
     pub platform: String,
 }
 
@@ -543,7 +547,7 @@ impl Default for Settings {
             per_download_limit: 0,
             proxy: String::new(),
             user_agent: default_user_agent(),
-            launch_on_startup: false,
+            launch_on_startup: true,
             minimize_to_tray: true,
             startup_behavior: default_startup_behavior(),
             floating_button: true,

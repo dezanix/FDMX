@@ -8,6 +8,7 @@ use crate::engine::segmented::{
     self, plan_segments, TransferContext, INTENT_CANCEL, INTENT_PAUSE, INTENT_RUN,
 };
 use crate::engine::site::{self, YtDlp};
+use crate::engine::tools::{self, ToolsStatus};
 use crate::engine::torrent;
 use crate::error::{Error, Result};
 use crate::media;
@@ -96,10 +97,22 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(db: Arc<Db>, cfg: EngineConfig) -> Result<Arc<Self>> {
-        let mut settings: Settings = db
-            .get_settings()?
+        let stored = db.get_settings()?;
+        let had_stored_settings = stored.is_some();
+        let mut settings: Settings = stored
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default();
+        // 1.3.0 turns launch-on-startup on by default. Upgrade existing
+        // installs once; afterwards the user's setting is respected.
+        if !db.get_app_flag("autostart_default_130").unwrap_or(false) {
+            settings.launch_on_startup = true;
+            db.set_app_flag("autostart_default_130", true)?;
+            if had_stored_settings {
+                if let Ok(json) = serde_json::to_string(&settings) {
+                    db.set_settings(&json)?;
+                }
+            }
+        }
         settings.clamp();
         let client = http::build_client(&settings.proxy, settings.connection_timeout_secs)?;
         let (events, _) = broadcast::channel(512);
@@ -1195,6 +1208,7 @@ impl Engine {
         let settings = self.settings();
         let free = util::free_space(Path::new(&settings.download_dir));
         let ff = self.ffmpeg();
+        let yt = self.ytdlp();
         Ok(SystemInfo {
             version: self.cfg.version.clone(),
             download_dir: settings.download_dir.clone(),
@@ -1206,8 +1220,21 @@ impl Engine {
             total_files,
             ffmpeg_available: ff.is_some(),
             ffmpeg_path: ff.map(|f| f.path.to_string_lossy().to_string()),
+            ytdlp_available: yt.is_some(),
+            ytdlp_path: yt.map(|y| y.path.to_string_lossy().to_string()),
             platform: std::env::consts::OS.to_string(),
         })
+    }
+
+    pub fn refresh_tools(&self) {
+        *self.ffmpeg_cache.lock() = None;
+        *self.ytdlp_cache.lock() = None;
+    }
+
+    pub fn tools_status(&self) -> ToolsStatus {
+        let ffmpeg = self.ffmpeg().map(|f| (f.path, f.version));
+        let yt_dlp = self.ytdlp().map(|y| (y.path, y.version));
+        tools::status(ffmpeg, yt_dlp)
     }
 
     pub fn ffmpeg(&self) -> Option<Ffmpeg> {
@@ -1298,7 +1325,17 @@ impl Engine {
             return site::probe(&tool, url, &settings, &ctx, self.ffmpeg().is_some()).await;
         }
         let client = self.client();
-        media::probe(&client, url, &ctx, &settings.user_agent, title, page).await
+        let file_probe =
+            media::probe(&client, url, &ctx, &settings.user_agent, title, page).await?;
+        if is_html_probe(&file_probe) && site::is_page_url(url) {
+            if let Some(tool) = self.ytdlp() {
+                match site::probe(&tool, url, &settings, &ctx, self.ffmpeg().is_some()).await {
+                    Ok(probe) => return Ok(probe),
+                    Err(e) => tracing::debug!("yt-dlp page fallback failed for {url}: {e}"),
+                }
+            }
+        }
+        Ok(file_probe)
     }
 
     pub async fn convert_file(
@@ -1457,9 +1494,21 @@ impl Engine {
     }
 }
 
+fn is_html_probe(probe: &MediaProbe) -> bool {
+    probe.kind == "file"
+        && probe.variants.iter().any(|v| {
+            matches!(
+                v.container
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("html" | "htm" | "xhtml")
+            )
+        })
+}
+
 fn filename_is_weak(name: &str) -> bool {
-    let ext = util::extension_of(name);
-    ext.is_empty() || ext == "bin"
+    !util::has_usable_extension(name)
 }
 
 fn resolve_http_filename(
@@ -2288,6 +2337,44 @@ mod tests {
             peak_speed: 0,
             meta: None,
         }
+    }
+
+    #[test]
+    fn autostart_defaults_on_and_migrates_existing_settings_once() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let legacy = Settings {
+            launch_on_startup: false,
+            ..Default::default()
+        };
+        db.set_settings(&serde_json::to_string(&legacy).unwrap())
+            .unwrap();
+
+        let engine = Engine::new(
+            db.clone(),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        assert!(engine.settings().launch_on_startup);
+        assert!(db.get_app_flag("autostart_default_130").unwrap());
+
+        let opt_out = Settings {
+            launch_on_startup: false,
+            ..Default::default()
+        };
+        db.set_settings(&serde_json::to_string(&opt_out).unwrap())
+            .unwrap();
+        let reopened = Engine::new(
+            db,
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        assert!(!reopened.settings().launch_on_startup);
     }
 
     #[tokio::test]

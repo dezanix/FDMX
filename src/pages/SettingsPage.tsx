@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Bell,
   Check,
+  Copy,
   Download,
   Film,
   FolderTree,
@@ -21,6 +22,7 @@ import {
   Save,
   ShieldCheck,
   Sun,
+  Terminal,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -34,11 +36,13 @@ import { Modal, PageHeader, Segmented, Toggle } from "../components/UI";
 const ACCENTS = ["#7c5cff", "#22c55e", "#0ea5e9", "#f43f5e", "#f59e0b", "#a855f7", "#14b8a6", "#ec4899"];
 
 export function SettingsPage() {
-  const { settings, setSettings, info, toast, refreshCategories, categories } = useApp(
+  const { settings, setSettings, info, tools, refreshTools, toast, refreshCategories, categories } = useApp(
     useShallow((s) => ({
       settings: s.settings,
       setSettings: s.setSettings,
       info: s.info,
+      tools: s.tools,
+      refreshTools: s.refreshTools,
       toast: s.toast,
       refreshCategories: s.refreshCategories,
       categories: s.categories,
@@ -48,7 +52,8 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [integration, setIntegration] = useState<IntegrationStatus | null>(null);
   const [registering, setRegistering] = useState(false);
-  const [ffmpeg, setFfmpeg] = useState<{ available: boolean; path?: string | null; version?: string | null } | null>(null);
+  const [checkingTools, setCheckingTools] = useState(false);
+  const [copiedTool, setCopiedTool] = useState<string | null>(null);
   const [catModal, setCatModal] = useState<{ id: string; name: string; extensions: string; directory: string; builtin: boolean } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -60,8 +65,37 @@ export function SettingsPage() {
 
   useEffect(() => {
     api.integrationStatus().then(setIntegration).catch(() => undefined);
-    api.ffmpegStatus().then(setFfmpeg).catch(() => undefined);
   }, []);
+
+  const ffmpegReady = !!tools?.ffmpeg.available;
+  const toolRows = tools ? [tools.ffmpeg, tools.ytDlp] : [];
+
+  const checkTools = async () => {
+    setCheckingTools(true);
+    try {
+      const next = await refreshTools();
+      if (next.allAvailable) {
+        toast("Media tools ready", "FFmpeg and yt-dlp were detected.", "success");
+      } else {
+        toast("Some tools are still missing", "Run the missing PowerShell command, then check again.", "info");
+      }
+    } catch {
+      // the store already reports the failure
+    } finally {
+      setCheckingTools(false);
+    }
+  };
+
+  const copyInstallCommand = async (name: string, command: string) => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopiedTool(name);
+      toast("Install command copied", "Paste it into PowerShell and press Enter.", "success");
+      setTimeout(() => setCopiedTool((current) => (current === name ? null : current)), 2000);
+    } catch {
+      toast("Clipboard unavailable", "Select the command text and copy it manually.", "error");
+    }
+  };
 
   const dirty = useMemo(
     () => !!draft && !!settings && JSON.stringify(draft) !== JSON.stringify(settings),
@@ -487,34 +521,65 @@ export function SettingsPage() {
         </div>
       </Section>
 
-      <Section icon={<Film size={15} />} title="Media" description="Stream detection and optional FFmpeg processing.">
+      <Section icon={<Film size={15} />} title="Media" description="Stream detection and runtime-detected FFmpeg and yt-dlp tools.">
         <div className="space-y-3">
-          <div className={`flex items-center justify-between rounded-xl border p-3 ${draft.autoRemux ? "border-[var(--border)] bg-[var(--panel)]" : "border-[var(--border)] bg-[var(--panel)]"}`}>
-            <div className="flex items-center gap-2.5">
-              <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${ffmpeg?.available ? "bg-emerald-400/10 text-emerald-300" : "bg-amber-400/10 text-amber-300"}`}>
-                {ffmpeg?.available ? <Check size={15} /> : <Info size={15} />}
-              </div>
-              <div>
-                <div className="text-[12px] font-medium text-[var(--text)]">
-                  FFmpeg {ffmpeg?.available ? "detected" : "not installed"}
-                </div>
-                <div className="max-w-[420px] truncate text-[10px] text-subtle">
-                  {ffmpeg?.available
-                    ? `${ffmpeg.version ?? "available"} · ${ffmpeg.path ?? ""}`
-                    : "Place ffmpeg.exe on PATH or in the app folder to enable remuxing, audio extraction and merging."}
-                </div>
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[10.5px] leading-relaxed text-subtle">
+              FDMX does not bundle media tools. Install missing tools in PowerShell and re-detect without restarting.
             </div>
-            <span className={`chip ${ffmpeg?.available ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300" : "border-amber-400/20 bg-amber-400/10 text-amber-300"}`}>
-              {ffmpeg?.available ? "ready" : "optional"}
-            </span>
+            <button className="btn h-7 px-2.5 text-[10.5px]" onClick={() => void checkTools()} disabled={checkingTools}>
+              {checkingTools ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+              Re-detect tools
+            </button>
           </div>
+          {toolRows.map((tool) => (
+            <div key={tool.name} className="rounded-xl border border-[var(--border)] bg-[var(--panel)]">
+              <div className="flex items-center justify-between gap-3 p-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tool.available ? "bg-emerald-400/10 text-emerald-300" : "bg-amber-400/10 text-amber-300"}`}>
+                    {tool.available ? <Check size={15} /> : <Info size={15} />}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-medium text-[var(--text)]">
+                      {tool.name} {tool.available ? "detected" : "not installed"}
+                    </div>
+                    <div className="max-w-[480px] truncate text-[10px] text-subtle">
+                      {tool.available
+                        ? `${tool.version ?? "available"} · ${tool.path ?? ""}`
+                        : tool.name === "FFmpeg"
+                          ? "Needed for merging video and audio, remuxing and converting media."
+                          : "Needed for downloading videos from supported pages such as YouTube and Vimeo."}
+                    </div>
+                  </div>
+                </div>
+                <span className={`chip shrink-0 ${tool.available ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300" : "border-amber-400/20 bg-amber-400/10 text-amber-300"}`}>
+                  {tool.available ? "ready" : "missing"}
+                </span>
+              </div>
+              {!tool.available && (
+                <div className="flex items-start gap-2 border-t border-[var(--border)] p-2.5">
+                  <Terminal size={13} className="mt-0.5 shrink-0 text-subtle" />
+                  <code className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-muted">
+                    {tool.installCommand}
+                  </code>
+                  <button
+                    className="btn h-7 shrink-0 px-2 text-[10px]"
+                    onClick={() => void copyInstallCommand(tool.name, tool.installCommand)}
+                    aria-label={`Copy ${tool.name} install command`}
+                  >
+                    {copiedTool === tool.name ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}
+                    {copiedTool === tool.name ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
           <SwitchRow
             title="Auto-remux streamed media"
             desc="Convert downloaded .ts streams to .mp4 after completion when FFmpeg is available."
             checked={draft.autoRemux}
             onChange={(v) => set("autoRemux", v)}
-            disabled={!ffmpeg?.available}
+            disabled={!ffmpegReady}
           />
           <SwitchRow
             title="Detect media in browsers"
@@ -633,7 +698,7 @@ export function SettingsPage() {
         <div className="space-y-2.5">
           <SwitchRow
             title="Launch on startup"
-            desc="Start FDMX with Windows and keep the queue moving."
+            desc="Start FDMX with Windows minimized to the tray and keep the queue moving."
             checked={draft.launchOnStartup}
             onChange={(v) => set("launchOnStartup", v)}
           />
@@ -663,8 +728,8 @@ export function SettingsPage() {
           />
           <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2">
             <div>
-              <div className="text-[12px] font-medium text-[var(--text)]">On launch</div>
-              <div className="text-[10px] text-subtle">Open the dashboard or stay in the tray.</div>
+              <div className="text-[12px] font-medium text-[var(--text)]">On manual launch</div>
+              <div className="text-[10px] text-subtle">Open the dashboard or stay in the tray. Startup launches always stay in the tray.</div>
             </div>
             <select
               className="select !w-auto text-[11px]"

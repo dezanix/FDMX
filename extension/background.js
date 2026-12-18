@@ -3,7 +3,9 @@
 
 const HOST = "com.fdmx.host";
 const MANIFEST_RE = /\.(m3u8|mpd)(\?|#|$)/i;
-const MEDIA_RE = /\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|mp3|m4a|aac|flac|ogg|opus|wav)(\?|#|$)/i;
+const MEDIA_RE =
+  /\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|avi|flv|wmv|mpg|mpeg|3gp|ogv|mp3|m4a|aac|flac|ogg|oga|opus|wav|wma|aiff|mka)(\?|#|$)/i;
+const EXT_RE = /\.[a-z0-9][a-z0-9+_]{0,15}$/i;
 const SEGMENT_RE = /\.(ts|m4s)(\?|#|$)/i;
 const SKIP_RE = /\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|html?)(\?|#|$)/i;
 const URL_HINT_RE = /(m3u8|mpd|manifest|playlist|videoplayback|format=(mp4|webm|m3u8|mpd)|mime=(video|audio))/i;
@@ -129,13 +131,13 @@ function extensionFor(mime, url) {
   if (m.includes("flac")) return "flac";
   if (m.includes("ogg") || m.includes("opus")) return "ogg";
   if (m.includes("wav")) return "wav";
-  const match = /\.([a-z0-9]{2,5})(?:\?|#|$)/i.exec(url || "");
+  const match = /\.([a-z0-9][a-z0-9+_]{0,15})(?:\?|#|$)/i.exec(url || "");
   return match ? match[1].toLowerCase() : "";
 }
 
 function withExtension(title, mime, url) {
   if (!title) return "";
-  if (/\.[a-z0-9]{2,5}$/i.test(title)) return title;
+  if (EXT_RE.test(title)) return title;
   const ext = extensionFor(mime, url);
   return ext ? `${title}.${ext}` : "";
 }
@@ -343,7 +345,7 @@ function basename(path) {
 function realFilename(path) {
   const name = basename(path);
   if (!name) return "";
-  if (!/\.[a-z0-9]{2,5}$/i.test(name)) return "";
+  if (!EXT_RE.test(name)) return "";
   if (/\.(crdownload|tmp|part)$/i.test(name)) return "";
   return name;
 }
@@ -400,9 +402,7 @@ async function takeOverBrowserDownload(item) {
   const pageUrl = tab?.url || item.referrer || item.url;
   const name = realFilename(item.filename);
   const mime = item.mime || "";
-  const mediaDownload =
-    /^(video|audio)\//i.test(mime) ||
-    /\.(mp4|m4v|webm|mkv|mov|m4a|mp3|aac|flac|ogg|opus|wav)(\?|#|$)/i.test(item.url);
+  const mediaDownload = /^(video|audio)\//i.test(mime) || MEDIA_RE.test(item.url);
   const response =
     mediaDownload && isVideoPage(pageUrl)
       ? await download(pageUrl, {

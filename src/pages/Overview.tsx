@@ -220,6 +220,7 @@ export function OverviewPage() {
               <div className="mt-auto space-y-1.5 border-t border-[var(--border)] pt-3 text-[10.5px]">
                 <Row label="Library size" value={bytes(downloadedTotal)} />
                 <Row label="FFmpeg" value={info?.ffmpegAvailable ? "available" : "not installed"} tone={info?.ffmpegAvailable ? "ok" : "muted"} />
+                <Row label="yt-dlp" value={info?.ytdlpAvailable ? "available" : "not installed"} tone={info?.ytdlpAvailable ? "ok" : "muted"} />
                 <Row label="Engine" value={`v${info?.version ?? "1.0.0"}`} />
               </div>
             </div>

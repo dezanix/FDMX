@@ -16,6 +16,7 @@ import { Toasts } from "./components/UI";
 import { AddDownloadModal } from "./components/AddDownloadModal";
 import { MediaQualityModal } from "./components/MediaQualityModal";
 import { RenameDownloadModal } from "./components/RenameDownloadModal";
+import { MissingToolsModal } from "./components/MissingToolsModal";
 import { OverviewPage } from "./pages/Overview";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { VideosPage } from "./pages/VideosPage";
@@ -337,6 +338,7 @@ export default function App() {
       <AddDownloadModal />
       <MediaQualityModal />
       <RenameDownloadModal />
+      <MissingToolsModal />
       <AnimatePresence>
         {clipboardLink && (
           <motion.div

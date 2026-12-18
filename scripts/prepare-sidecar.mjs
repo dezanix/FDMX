@@ -37,30 +37,4 @@ mkdirSync(outDir, { recursive: true });
 const target = join(outDir, `fdmx-nmh-${triple}${process.platform === "win32" ? ".exe" : ""}`);
 copyFileSync(source, target);
 console.log(`[sidecar] ${source} -> ${target}`);
-
-const ytdlp = join(outDir, `yt-dlp-${triple}${process.platform === "win32" ? ".exe" : ""}`);
-if (!existsSync(ytdlp)) {
-  console.error(`[sidecar] missing ${ytdlp}`);
-  console.error("[sidecar] place a yt-dlp binary there before building, or install yt-dlp and copy it.");
-  process.exit(1);
-}
-console.log(`[sidecar] found ${ytdlp}`);
-
-const ffmpegName = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
-const ffmpeg = join(outDir, `ffmpeg-${triple}${process.platform === "win32" ? ".exe" : ""}`);
-if (!existsSync(ffmpeg)) {
-  const lookup = spawnSync(process.platform === "win32" ? "where.exe" : "which", [ffmpegName], {
-    encoding: "utf8",
-  });
-  const found = lookup.status === 0
-    ? lookup.stdout.split(/\r?\n/).map((line) => line.trim()).find((line) => line && existsSync(line))
-    : "";
-  if (!found) {
-    console.error(`[sidecar] missing ${ffmpeg}`);
-    console.error("[sidecar] install FFmpeg or place ffmpeg next to the app before building.");
-    process.exit(1);
-  }
-  copyFileSync(found, ffmpeg);
-  console.log(`[sidecar] ${found} -> ${ffmpeg}`);
-}
-console.log(`[sidecar] found ${ffmpeg}`);
+console.log("[sidecar] ffmpeg and yt-dlp are detected at runtime and are not bundled.");

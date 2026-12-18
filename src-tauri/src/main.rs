@@ -6,6 +6,7 @@ mod update;
 
 use fdmx_core::engine::http::RequestContext;
 use fdmx_core::engine::site;
+use fdmx_core::engine::tools::ToolsStatus;
 use fdmx_core::{
     util, AddDownloadRequest, Category, Db, DetectedMedia, Download, Engine, EngineConfig,
     EngineEvent, HistoryEvent, MediaProbe, SchedulerTask, Settings, SystemInfo, TorrentFileEntry,
@@ -24,6 +25,8 @@ use tauri_plugin_notification::NotificationExt;
 const EXTENSION_ID: &str = "lkedaokdnhegebgmpfedkocejfppiffm";
 const FIREFOX_ID: &str = "fdmx@fahim.dev";
 const HOST_NAME: &str = "com.fdmx.host";
+const AUTOSTART_ARG: &str = "--autostart";
+const INTEGRATION_AUTO_FLAG: &str = "integration_auto_registered";
 
 #[cfg(windows)]
 const PIPE_PATH: &str = r"\\.\pipe\fdmx-ipc";
@@ -236,11 +239,14 @@ fn get_settings(state: State<AppState>) -> Settings {
 
 fn apply_autostart(app: &AppHandle, enabled: bool) {
     let manager = app.autolaunch();
-    let _ = if enabled {
+    let result = if enabled {
         manager.enable()
     } else {
         manager.disable()
     };
+    if let Err(e) = result {
+        eprintln!("failed to update launch-on-startup setting: {e}");
+    }
 }
 
 #[tauri::command]
@@ -509,22 +515,42 @@ fn integration_status(state: State<AppState>) -> serde_json::Value {
     build_integration_status(&state)
 }
 
+fn register_native_host(app: &AppHandle, engine: &Engine) -> Result<(), String> {
+    let value = run_nmh(app, "--register")?;
+    if let Some(list) = value["browsers"].as_array() {
+        for browser in list {
+            if let Some(name) = browser.as_str() {
+                let _ = engine.db.upsert_browser(name, Some(EXTENSION_ID), true);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn auto_register_native_host(app: &AppHandle, engine: &Engine) {
+    if engine
+        .db
+        .get_app_flag(INTEGRATION_AUTO_FLAG)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    match register_native_host(app, engine) {
+        Ok(()) => {
+            let _ = engine.db.set_app_flag(INTEGRATION_AUTO_FLAG, true);
+        }
+        Err(e) => {
+            eprintln!("failed to auto-register native messaging host: {e}");
+        }
+    }
+}
+
 #[tauri::command]
 fn register_browser_integration(
     app: AppHandle,
     state: State<AppState>,
 ) -> Result<serde_json::Value, String> {
-    let value = run_nmh(&app, "--register")?;
-    if let Some(list) = value["browsers"].as_array() {
-        for browser in list {
-            if let Some(name) = browser.as_str() {
-                let _ = state
-                    .engine
-                    .db
-                    .upsert_browser(name, Some(EXTENSION_ID), true);
-            }
-        }
-    }
+    register_native_host(&app, &state.engine)?;
     Ok(build_integration_status(&state))
 }
 
@@ -554,6 +580,17 @@ fn ffmpeg_status(state: State<AppState>) -> serde_json::Value {
         }),
         None => serde_json::json!({ "available": false, "path": null, "version": null }),
     }
+}
+
+#[tauri::command]
+fn tools_status(state: State<AppState>) -> ToolsStatus {
+    state.engine.tools_status()
+}
+
+#[tauri::command]
+fn refresh_tools(state: State<AppState>) -> ToolsStatus {
+    state.engine.refresh_tools();
+    state.engine.tools_status()
 }
 
 #[derive(serde::Deserialize)]
@@ -669,7 +706,7 @@ fn app_version() -> String {
 
 #[tauri::command]
 fn is_site_page(url: String) -> bool {
-    site::is_supported_page(&url)
+    site::is_page_url(&url)
 }
 
 #[tauri::command]
@@ -929,10 +966,9 @@ async fn ipc_dispatch(
                 .filename
                 .clone()
                 .filter(|name| !name.trim().is_empty());
-            let supplied_is_strong = supplied.as_deref().is_some_and(|name| {
-                let ext = util::extension_of(name);
-                !ext.is_empty() && ext != "bin"
-            });
+            let supplied_is_strong = supplied
+                .as_deref()
+                .is_some_and(util::has_usable_extension);
             let fallback = supplied
                 .clone()
                 .or_else(|| {
@@ -1148,10 +1184,11 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![AUTOSTART_ARG]),
         ))
         .setup(|app| {
             let handle = app.handle().clone();
+            let launched_on_startup = std::env::args().any(|arg| arg == AUTOSTART_ARG);
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let db = Arc::new(Db::open(&data_dir.join("fdmx.db"))?);
@@ -1198,11 +1235,12 @@ fn main() {
                 engine_for_start.start();
             });
             start_ipc_server(handle.clone(), engine.clone());
+            auto_register_native_host(&handle, &engine);
             build_tray(&handle)?;
 
             let settings = engine.settings();
             apply_autostart(&handle, settings.launch_on_startup);
-            if settings.startup_behavior == "tray" {
+            if launched_on_startup || settings.startup_behavior == "tray" {
                 let _ = window.hide();
             } else {
                 let _ = window.show();
@@ -1250,6 +1288,8 @@ fn main() {
             register_browser_integration,
             unregister_browser_integration,
             ffmpeg_status,
+            tools_status,
+            refresh_tools,
             convert_media,
             merge_media,
             open_path,

@@ -10,6 +10,7 @@ import type {
   SchedulerTask,
   Settings,
   SystemInfo,
+  ToolsStatus,
   TorrentFile,
   TorrentFileChoice,
   UpdateInfo,
@@ -80,6 +81,8 @@ export const api = {
   unregisterBrowserIntegration: () => invoke<IntegrationStatus>("unregister_browser_integration"),
 
   ffmpegStatus: () => invoke<{ available: boolean; path?: string | null; version?: string | null }>("ffmpeg_status"),
+  toolsStatus: () => invoke<ToolsStatus>("tools_status"),
+  refreshTools: () => invoke<ToolsStatus>("refresh_tools"),
   mediaConvert: (req: {
     input: string;
     output: string;

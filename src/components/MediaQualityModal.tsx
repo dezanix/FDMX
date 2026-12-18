@@ -23,7 +23,7 @@ function qualityLabel(v: MediaVariant): string {
 }
 
 export function MediaQualityModal() {
-  const { request, closeMedia, settings, toast, refreshDownloads, refreshMedia } = useApp(
+  const { request, closeMedia, settings, toast, refreshDownloads, refreshMedia, setToolsOpen } = useApp(
     useShallow((s) => ({
       request: s.mediaRequest,
       closeMedia: s.closeMedia,
@@ -31,6 +31,7 @@ export function MediaQualityModal() {
       toast: s.toast,
       refreshDownloads: s.refreshDownloads,
       refreshMedia: s.refreshMedia,
+      setToolsOpen: s.setToolsOpen,
     })),
   );
   const [probe, setProbe] = useState<MediaProbe | null>(null);
@@ -41,7 +42,7 @@ export function MediaQualityModal() {
 
   useEffect(() => {
     if (request) setFilename(request.filename || "");
-  }, [request]);
+  }, [request, setToolsOpen]);
 
   useEffect(() => {
     if (!request) {
@@ -74,7 +75,12 @@ export function MediaQualityModal() {
           p.variants[0];
         setSelected(best?.id ?? null);
       })
-      .catch((e) => !cancelled && setError(String(e)))
+      .catch((e) => {
+        if (cancelled) return;
+        const message = String(e);
+        setError(message);
+        if (/yt-dlp is not available/i.test(message)) setToolsOpen(true);
+      })
       .finally(() => !cancelled && setBusy(false));
     return () => {
       cancelled = true;
