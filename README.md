@@ -48,9 +48,9 @@ The usual comparison is **Internet Download Manager (IDM)**. Open-source alterna
 - **Proxy support** for HTTP and SOCKS proxies, applied to the download engine and yt-dlp site downloads.
 - **Optional clipboard monitoring**: when enabled, copying an `http(s)` link while FDMX is focused shows a one-click “Add” prompt.
 - **Built-in update checker** against GitHub Releases. Downloads are verified with the release SHA-256 checksum before the installer opens.
-- Browser integration over Chrome/Firefox native messaging: send links, Alt+click links, collect detected media, and take over normal browser downloads (toggle in the popup). The native messaging host is registered automatically on first launch; **Settings → Browser integration** can re-register or unregister it.
+- Browser integration over Chrome/Firefox native messaging: send links, Alt+click links, collect detected media, and automatically take over normal browser downloads, including POST forms and page-generated blob/data files, with no takeover toggle. If FDMX is closed the native host launches it in the background; if FDMX cannot start or rejects a request, the browser download resumes instead of being lost. The native messaging host is registered automatically on first launch; **Settings → Browser integration** can re-register or unregister it.
 - Starts with Windows by default and stays minimized in the system tray on startup launches without showing the main window. Manual launches use the **On manual launch** preference.
-- Downloads always go to the default folder, and browser downloads ask only for the file name — prefilled from the server's `Content-Disposition` name or the final redirect URL, with the extension corrected from the response MIME type. Duplicate names are saved as `name (1).ext` automatically.
+- Downloads always go to the default folder without folder prompts. Filenames come from the server's `Content-Disposition` name, the browser download name, or the final URL, corrected from the response MIME type where needed. Duplicate names are saved as `name (1).ext` automatically.
 - Open completed files with the default app, reveal them in Explorer, rename both the file on disk and its record, or permanently delete the download and its file from PC.
 - Scheduler for start/pause times, daily windows and speed windows.
 - Categories, history, checksum verification, disk-space preflight.
@@ -140,7 +140,7 @@ npm run typecheck     # TypeScript project build
 npm run build         # production frontend bundle
 ```
 
-The engine was also verified end-to-end through the app's named pipe: an 8 MB range-capable download completed with a matching SHA-256, a real browser-host `ping` round-trip succeeded, runtime yt-dlp downloaded and merged a YouTube video to a real `.mp4`, and browser download takeover cancelled Chrome only after FDMX accepted the download.
+End-to-end checks also cover the real browser path: a closed-app normal link auto-launches FDMX, page-generated blob and data downloads relay over the loopback upload endpoint, POST form downloads replay with the body intact, and a missing native host leaves the download in the browser. Browser downloads are cancelled or removed only after FDMX accepts them.
 
 ## Data and privacy
 

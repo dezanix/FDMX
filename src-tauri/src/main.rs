@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod relay;
 mod update;
 
 use fdmx_core::engine::http::RequestContext;
@@ -34,6 +35,7 @@ const PIPE_PATH: &str = r"\\.\pipe\fdmx-ipc";
 struct AppState {
     engine: Arc<Engine>,
     exiting: Arc<AtomicBool>,
+    relay: Arc<relay::UploadRelay>,
 }
 
 fn err<E: std::fmt::Display>(e: E) -> String {
@@ -353,6 +355,7 @@ async fn probe_media(state: State<'_, AppState>, req: ProbeRequest) -> Result<Me
         username: req.username,
         password: req.password,
         referer: req.referer,
+        ..Default::default()
     };
     state
         .engine
@@ -983,21 +986,19 @@ async fn ipc_dispatch(
             } else {
                 engine.suggest_filename(&req).await.unwrap_or(fallback)
             };
-            show_main(app);
-            let _ = app.emit(
-                "fdmx://rename-download",
-                serde_json::json!({
-                    "request": req,
-                    "filename": suggested,
-                }),
-            );
-            Ok(serde_json::json!({
-                "ok": true,
-                "appRunning": true,
-                "rename": true,
-                "pending": true,
-                "filename": suggested,
-            }))
+            req.directory = None;
+            req.filename = Some(suggested);
+            match engine.add_download(req) {
+                Ok(download) => Ok(serde_json::json!({
+                    "ok": true,
+                    "appRunning": true,
+                    "rename": false,
+                    "pending": false,
+                    "id": download.id,
+                    "filename": download.filename,
+                })),
+                Err(error) => Err(error.to_string()),
+            }
         }
         "add_urls" => {
             let urls: Vec<String> = message["urls"]
@@ -1125,6 +1126,30 @@ async fn ipc_dispatch(
             .ok_or_else(|| "missing id".to_string())
             .and_then(|id| engine.cancel(id).map_err(err))
             .map(|_| serde_json::json!({ "ok": true })),
+        "begin_upload" => {
+            let state = app.state::<AppState>();
+            let mut req: fdmx_core::UploadRequest =
+                match serde_json::from_value(message.clone()) {
+                    Ok(req) => req,
+                    Err(e) => {
+                        return serde_json::json!({
+                            "ok": false,
+                            "appRunning": true,
+                            "error": format!("invalid upload payload: {e}")
+                        })
+                    }
+                };
+            if req.url.trim().is_empty() {
+                req.url = message["url"].as_str().unwrap_or_default().to_string();
+            }
+            state.relay.begin(req).map_err(err)
+        }
+        "cancel_upload" => {
+            if let Some(id) = message["id"].as_str() {
+                app.state::<AppState>().relay.cancel(id);
+            }
+            Ok(serde_json::json!({ "ok": true }))
+        }
         "detected_media" | "media_detected" => {
             let mut media: DetectedMedia = match serde_json::from_value(message.clone()) {
                 Ok(m) => m,
@@ -1202,6 +1227,7 @@ fn main() {
                 },
             )?;
             let exiting = Arc::new(AtomicBool::new(false));
+            let relay = relay::UploadRelay::start(engine.clone())?;
 
             let window = app
                 .get_webview_window("main")
@@ -1227,6 +1253,7 @@ fn main() {
             app.manage(AppState {
                 engine: engine.clone(),
                 exiting,
+                relay,
             });
 
             start_event_forwarder(handle.clone(), engine.clone());

@@ -91,10 +91,10 @@ export function VideosPage() {
             <span className="chip px-1.5 py-0 text-[9.5px]">{detected.length}</span>
             <span
               className={`inline-flex items-center gap-1 text-[10px] ${
-                registered ? "text-emerald-300" : "text-amber-300"
+                registered ? "text-success" : "text-warning"
               }`}
             >
-              <span className={`h-1.5 w-1.5 rounded-full ${registered ? "bg-emerald-400" : "bg-amber-400"}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${registered ? "bg-success" : "bg-warning"}`} />
               {registered ? "extension connected" : "extension not registered"}
             </span>
           </div>
@@ -137,14 +137,14 @@ export function VideosPage() {
             {detected.map((m) => (
               <div
                 key={m.url}
-                className="group relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--panel)] transition-all hover:border-[var(--border-strong)]"
+                className="panel panel-hover group relative overflow-hidden"
               >
-                <div className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-slate-800/60 via-slate-900/70 to-black">
+                <div className="relative aspect-video w-full overflow-hidden media-thumb">
                   {m.thumbnail ? (
                     <img src={m.thumbnail} alt="" className="h-full w-full object-cover" loading="lazy" />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center">
-                      <Film size={26} className="text-white/20" />
+                      <Film size={28} className="text-subtle" />
                     </div>
                   )}
                   <div className="absolute left-2 top-2 flex items-center gap-1">
@@ -163,20 +163,20 @@ export function VideosPage() {
                     ) : null}
                   </div>
                   <button
-                    className="absolute right-1.5 top-1.5 rounded-md bg-black/50 p-1 text-white/70 opacity-0 backdrop-blur transition-opacity hover:text-white group-hover:opacity-100"
+                    className="absolute right-1.5 top-1.5 rounded-md bg-black/55 p-1 text-white/80 opacity-80 backdrop-blur transition-opacity hover:text-white group-hover:opacity-100"
                     onClick={() => void dismiss(m.url)}
                     title="Dismiss"
                   >
                     <X size={12} />
                   </button>
                   <button
-                    className="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100"
+                    className="absolute inset-0 flex items-center justify-center"
                     onClick={() =>
                       openMedia({ url: m.url, title: m.title ?? undefined, pageUrl: m.pageUrl ?? undefined, referer: m.pageUrl ?? undefined })
                     }
                   >
-                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 ring-1 ring-white/30 backdrop-blur-md">
-                      <Download size={17} className="text-white" />
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-[var(--on-primary)] shadow-[var(--shadow-primary)] transition-transform group-hover:scale-105">
+                      <Download size={17} />
                     </span>
                   </button>
                 </div>
@@ -221,7 +221,7 @@ export function VideosPage() {
       <div className="panel overflow-hidden">
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
           <div className="flex items-center gap-2">
-            {videos.length > 0 ? <Film size={14} className="text-sky-300" /> : <Music2 size={14} className="text-subtle" />}
+            {videos.length > 0 ? <Film size={14} className="text-info" /> : <Music2 size={14} className="text-subtle" />}
             <span className="text-[12px] font-semibold text-[var(--text)]">Saved videos</span>
             <span className="chip px-1.5 py-0 text-[9.5px]">{videos.length}</span>
           </div>

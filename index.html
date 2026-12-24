@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#06080c" />
+    <meta name="theme-color" content="#F2F1EC" />
     <meta
       name="description"
-      content="FAHIM DOWNLOAD MANAGER (FDMX) — a fast, free, local-first download manager for Windows. Developed by MH Fahim."
+      content="FAHIM DOWNLOAD MANAGER (FDMX) - a fast, free, local-first download manager for Windows. Developed by MH Fahim."
     />
     <title>FAHIM Download Manager</title>
     <style>
@@ -14,12 +14,34 @@
       body {
         margin: 0;
         height: 100%;
-        background: #06080c;
+        background: #f2f1ec;
+      }
+      [data-theme="dark"],
+      [data-theme="dark"] body {
+        background: #171b19;
       }
       #root {
         height: 100%;
       }
     </style>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("fdmx-theme");
+          var theme =
+            saved === "light" || saved === "dark"
+              ? saved
+              : window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", theme === "dark" ? "#171B19" : "#F2F1EC");
+        } catch (error) {
+          document.documentElement.dataset.theme = "light";
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

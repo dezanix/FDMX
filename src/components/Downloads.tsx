@@ -153,7 +153,7 @@ function ActionButtons({ d, onRename }: { d: Download; onRename: () => void }) {
         </button>
       )}
       <button
-        className="icon-btn hover:!border-rose-400/30 hover:!bg-rose-500/10 hover:!text-rose-300"
+        className="icon-btn danger-hover"
         title="Delete from PC"
         onClick={() => {
           if (
@@ -198,11 +198,11 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
         <div
           className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
             d.status === "completed"
-              ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300"
+              ? "border-success-border bg-success-soft text-success"
               : d.status === "seeding"
-                ? "border-violet-400/20 bg-violet-400/10 text-violet-300"
+                ? "border-primary-border bg-primary-soft text-primary-strong"
                 : d.status === "failed"
-                  ? "border-rose-400/20 bg-rose-400/10 text-rose-300"
+                  ? "border-danger-border bg-danger-soft text-danger"
                   : "border-[var(--border)] bg-[var(--panel-strong)] text-muted"
           }`}
         >
@@ -210,7 +210,7 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
           {(active || d.status === "seeding") && (
             <span
               className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-[var(--bg)] ${
-                d.status === "seeding" ? "bg-violet-400" : "bg-emerald-400"
+                d.status === "seeding" ? "bg-primary" : "bg-success"
               }`}
             />
           )}
@@ -225,12 +225,12 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
               {statusLabel(d.status)}
             </span>
             {!d.resumable && d.status === "downloading" && (
-              <span className="chip shrink-0 border-amber-400/20 bg-amber-400/10 px-1.5 py-0 text-[9px] text-amber-300">
+              <span className="chip shrink-0 border-warning-border bg-warning-soft px-1.5 py-0 text-[9px] text-warning">
                 no resume
               </span>
             )}
             {d.checksumAlgorithm && (
-              <ShieldCheck size={11} className="shrink-0 text-emerald-300/80" />
+              <ShieldCheck size={11} className="shrink-0 text-success" />
             )}
           </div>
           <div className="mt-1 flex items-center gap-2 text-[10.5px] text-subtle">
@@ -240,7 +240,7 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
             {active && torrent && (
               <>
                 <span className="text-[var(--border-strong)]">•</span>
-                <span className="inline-flex items-center gap-1 text-violet-300/90">
+                <span className="inline-flex items-center gap-1 text-primary-strong">
                   <Zap size={9} /> {peers} peers · {seeders} seeders
                 </span>
               </>
@@ -248,7 +248,7 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
             {active && !torrent && connections > 0 && (
               <>
                 <span className="text-[var(--border-strong)]">•</span>
-                <span className="inline-flex items-center gap-1 text-sky-300/90">
+                <span className="inline-flex items-center gap-1 text-info">
                   <Zap size={9} /> {connections} conn
                 </span>
               </>
@@ -272,7 +272,7 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
             </div>
           )}
           {d.status === "failed" && d.error && (
-            <div className="mt-1 flex items-center gap-1 truncate text-[10.5px] text-rose-300/80">
+            <div className="mt-1 flex items-center gap-1 truncate text-[10.5px] text-danger">
               <AlertTriangle size={10} className="shrink-0" />
               <span className="truncate">{d.error}</span>
             </div>
@@ -289,17 +289,17 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
             </>
           ) : d.status === "seeding" ? (
             <>
-              <div className="text-[12px] font-semibold text-violet-300 tabular">{speed(uploadSpeed)}</div>
+              <div className="text-[12px] font-semibold text-primary-strong tabular">{speed(uploadSpeed)}</div>
               <div className="text-[10px] text-subtle">ratio {ratio.toFixed(2)}</div>
             </>
           ) : d.status === "completed" ? (
             <>
               <div className="text-[12px] font-medium text-[var(--text)] tabular">{bytes(d.totalBytes)}</div>
-              <div className="text-[10px] text-emerald-300/80">Completed</div>
+              <div className="text-[10px] text-success">Completed</div>
             </>
           ) : d.status === "queued" ? (
             <>
-              <div className="flex items-center justify-end gap-1 text-[11px] text-amber-300/90">
+              <div className="flex items-center justify-end gap-1 text-[11px] text-warning">
                 <Clock3 size={10} /> Queued
               </div>
               <div className="text-[10px] text-subtle">priority {d.priority}</div>
@@ -329,7 +329,7 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
             transition={{ duration: 0.2 }}
             className="overflow-hidden"
           >
-            <div className="mx-3 mb-2.5 grid grid-cols-1 gap-x-6 gap-y-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3.5 py-3 text-[11px] sm:grid-cols-2">
+            <div className="mx-3 mb-2.5 grid grid-cols-1 gap-x-6 gap-y-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] px-3.5 py-3 text-[11px] shadow-[var(--shadow-inset)] sm:grid-cols-2">
               <Detail label="Source URL" value={d.finalUrl || d.url} mono icon={<Link2 size={10} />} />
               <Detail label="Save location" value={d.filePath || d.directory} mono />
               <Detail
@@ -356,7 +356,7 @@ export function DownloadRow({ d, dense = false }: { d: Download; dense?: boolean
                       ? "Yes — byte-range support"
                       : "No — server lacks range support"
                 }
-                icon={d.resumable ? <CheckCircle2 size={10} className="text-emerald-300" /> : <AlertTriangle size={10} className="text-amber-300" />}
+                icon={d.resumable ? <CheckCircle2 size={10} className="text-success" /> : <AlertTriangle size={10} className="text-warning" />}
               />
               <Detail
                 label="Checksum"
@@ -527,7 +527,7 @@ function TorrentFilesDialog({
       }
     >
       {error && (
-        <div className="mb-2 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+        <div className="mb-2 rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger">
           {error}
         </div>
       )}
@@ -540,7 +540,7 @@ function TorrentFilesDialog({
           {files.map((file) => (
             <label
               key={file.index}
-              className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2"
+              className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] px-2.5 py-2 transition-colors hover:border-[var(--border-strong)]"
             >
               <input
                 type="checkbox"
@@ -650,7 +650,7 @@ function RenameDialog({
         The file on disk is renamed too. The original extension is kept if you omit it.
       </p>
       {error && (
-        <div className="mt-2 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+        <div className="mt-2 rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger">
           {error}
         </div>
       )}
@@ -676,7 +676,7 @@ function Detail({
         {label}
       </div>
       <div
-        className={`truncate text-[var(--text)]/85 ${mono ? "font-mono text-[10px]" : ""}`}
+        className={`truncate text-muted ${mono ? "font-mono text-[10px]" : ""}`}
         title={value}
       >
         {value}

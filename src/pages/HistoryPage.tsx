@@ -20,19 +20,19 @@ import { dateTime } from "../lib/format";
 import { EmptyState, PageHeader } from "../components/UI";
 
 const EVENT_META: Record<string, { label: string; icon: React.ReactNode; tone: string }> = {
-  added: { label: "Added", icon: <Plus size={12} />, tone: "text-sky-300 bg-sky-400/10 border-sky-400/20" },
-  started: { label: "Started", icon: <Download size={12} />, tone: "text-sky-300 bg-sky-400/10 border-sky-400/20" },
-  seeding: { label: "Seeding", icon: <Upload size={12} />, tone: "text-violet-300 bg-violet-400/10 border-violet-400/20" },
-  completed: { label: "Completed", icon: <CheckCircle2 size={12} />, tone: "text-emerald-300 bg-emerald-400/10 border-emerald-400/20" },
-  paused: { label: "Paused", icon: <Pause size={12} />, tone: "text-amber-300 bg-amber-400/10 border-amber-400/20" },
-  resumed: { label: "Resumed", icon: <Play size={12} />, tone: "text-sky-300 bg-sky-400/10 border-sky-400/20" },
-  cancelled: { label: "Cancelled", icon: <XCircle size={12} />, tone: "text-slate-300 bg-white/5 border-white/10" },
-  removed: { label: "Removed", icon: <Trash2 size={12} />, tone: "text-slate-300 bg-white/5 border-white/10" },
-  failed: { label: "Failed", icon: <XOctagon size={12} />, tone: "text-rose-300 bg-rose-400/10 border-rose-400/20" },
+  added: { label: "Added", icon: <Plus size={12} />, tone: "text-info bg-info-soft border-info-border" },
+  started: { label: "Started", icon: <Download size={12} />, tone: "text-info bg-info-soft border-info-border" },
+  seeding: { label: "Seeding", icon: <Upload size={12} />, tone: "text-primary-strong bg-primary-soft border-primary-border" },
+  completed: { label: "Completed", icon: <CheckCircle2 size={12} />, tone: "text-success bg-success-soft border-success-border" },
+  paused: { label: "Paused", icon: <Pause size={12} />, tone: "text-warning bg-warning-soft border-warning-border" },
+  resumed: { label: "Resumed", icon: <Play size={12} />, tone: "text-info bg-info-soft border-info-border" },
+  cancelled: { label: "Cancelled", icon: <XCircle size={12} />, tone: "text-muted bg-[var(--surface-deep)] border-[var(--border)]" },
+  removed: { label: "Removed", icon: <Trash2 size={12} />, tone: "text-muted bg-[var(--surface-deep)] border-[var(--border)]" },
+  failed: { label: "Failed", icon: <XOctagon size={12} />, tone: "text-danger bg-danger-soft border-danger-border" },
   "integrity-check": {
     label: "Checksum",
     icon: <ShieldCheck size={12} />,
-    tone: "text-violet-300 bg-violet-400/10 border-violet-400/20",
+    tone: "text-primary-strong bg-primary-soft border-primary-border",
   },
 };
 
@@ -130,7 +130,7 @@ export function HistoryPage() {
 
       <div className="flex flex-wrap items-center gap-2">
         <button
-          className={`chip ${filter === "all" ? "border-[rgb(var(--accent)/0.5)] bg-[rgb(var(--accent)/0.12)] text-[var(--text)]" : ""}`}
+          className={`chip ${filter === "all" ? "border-primary-border bg-primary-soft text-[var(--text)] shadow-[var(--shadow-inset)]" : ""}`}
           onClick={() => setFilter("all")}
         >
           <HistoryIcon size={10} /> All events
@@ -139,7 +139,7 @@ export function HistoryPage() {
         {availableFilters.map(([event, count]) => (
           <button
             key={event}
-            className={`chip ${filter === event ? "border-[rgb(var(--accent)/0.5)] bg-[rgb(var(--accent)/0.12)] text-[var(--text)]" : ""}`}
+            className={`chip ${filter === event ? "border-primary-border bg-primary-soft text-[var(--text)] shadow-[var(--shadow-inset)]" : ""}`}
             onClick={() => setFilter(event)}
           >
             {EVENT_META[event]?.label ?? event}
@@ -171,7 +171,7 @@ export function HistoryPage() {
           <div>
             {grouped.map(([day, items]) => (
               <div key={day}>
-                <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--border)] bg-[var(--bg)]/75 px-4 py-1.5 backdrop-blur">
+                <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-subtle">{day}</span>
                   <span className="text-[9px] text-subtle">{items.length} events</span>
                 </div>
@@ -180,12 +180,12 @@ export function HistoryPage() {
                     const meta = EVENT_META[e.event] ?? {
                       label: e.event,
                       icon: <HistoryIcon size={12} />,
-                      tone: "text-slate-300 bg-white/5 border-white/10",
+                      tone: "text-muted bg-[var(--surface-deep)] border-[var(--border)]",
                     };
                     return (
-                      <div key={e.id} className="flex items-center gap-3 px-4 py-2.5">
+                      <div key={e.id} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-[var(--surface-deep)]">
                         <span
-                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${meta.tone}`}
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${meta.tone}`}
                         >
                           {meta.icon}
                         </span>

@@ -33,7 +33,7 @@ import type { Category, IntegrationStatus, Settings, UpdateInfo } from "../lib/t
 import { bytes } from "../lib/format";
 import { Modal, PageHeader, Segmented, Toggle } from "../components/UI";
 
-const ACCENTS = ["#7c5cff", "#22c55e", "#0ea5e9", "#f43f5e", "#f59e0b", "#a855f7", "#14b8a6", "#ec4899"];
+const ACCENTS = ["#9becce", "#6fd6ba", "#8cc8f4", "#f2c879", "#f09a8e", "#b7a6f5", "#8dd3a8", "#e6a8c7"];
 
 export function SettingsPage() {
   const { settings, setSettings, info, tools, refreshTools, toast, refreshCategories, categories } = useApp(
@@ -284,13 +284,14 @@ export function SettingsPage() {
               value={draft.theme as "dark" | "light" | "system"}
               onChange={(v) => set("theme", v)}
               options={[
-                { value: "dark", label: "Dark" },
                 { value: "light", label: "Light" },
+                { value: "dark", label: "Dark" },
                 { value: "system", label: "System" },
               ]}
             />
-            <div className="mt-2 flex items-center gap-3 text-[10.5px] text-subtle">
-              <Moon size={12} /> {draft.theme === "system" ? "Follows Windows appearance" : draft.theme === "dark" ? "Always dark" : "Always light"}
+            <div className="mt-2 flex items-center gap-2 text-[10.5px] text-subtle">
+              {draft.theme === "system" ? <Monitor size={12} /> : draft.theme === "dark" ? <Moon size={12} /> : <Sun size={12} />}
+              {draft.theme === "system" ? "Follows Windows appearance" : draft.theme === "dark" ? "Always dark" : "Always light"}
             </div>
           </div>
           <div>
@@ -301,12 +302,12 @@ export function SettingsPage() {
                   key={c}
                   onClick={() => set("accent", c)}
                   className={`h-7 w-7 rounded-full border-2 transition-transform hover:scale-110 ${
-                    draft.accent.toLowerCase() === c ? "border-white/80" : "border-transparent"
+                    draft.accent.toLowerCase() === c ? "border-[var(--primary-strong)]" : "border-transparent"
                   }`}
                   style={{ background: c }}
                   title={c}
                 >
-                  {draft.accent.toLowerCase() === c && <Check size={13} className="mx-auto text-white" />}
+                  {draft.accent.toLowerCase() === c && <Check size={13} className="mx-auto text-primary-ink" />}
                 </button>
               ))}
               <label className="ml-1 flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-2 py-1 text-[10.5px] text-muted">
@@ -336,6 +337,10 @@ export function SettingsPage() {
             </div>
             <div className="mt-1 text-[10px] text-subtle">
               {info ? `${bytes(info.freeSpace)} free on this drive` : "Local folder"}
+            </div>
+            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-primary-border bg-primary-soft px-3 py-2 text-[10.5px] leading-relaxed text-muted">
+              <ShieldCheck size={12} className="mt-0.5 shrink-0 text-primary-strong" />
+              <span>All new downloads save here automatically. FDMX never asks for a folder before each download.</span>
             </div>
           </div>
 
@@ -533,10 +538,10 @@ export function SettingsPage() {
             </button>
           </div>
           {toolRows.map((tool) => (
-            <div key={tool.name} className="rounded-xl border border-[var(--border)] bg-[var(--panel)]">
+            <div key={tool.name} className="rounded-xl border border-[var(--border)] bg-[var(--surface-deep)]">
               <div className="flex items-center justify-between gap-3 p-3">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tool.available ? "bg-emerald-400/10 text-emerald-300" : "bg-amber-400/10 text-amber-300"}`}>
+                  <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tool.available ? "bg-success-soft text-success" : "bg-warning-soft text-warning"}`}>
                     {tool.available ? <Check size={15} /> : <Info size={15} />}
                   </div>
                   <div className="min-w-0">
@@ -552,7 +557,7 @@ export function SettingsPage() {
                     </div>
                   </div>
                 </div>
-                <span className={`chip shrink-0 ${tool.available ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-300" : "border-amber-400/20 bg-amber-400/10 text-amber-300"}`}>
+                <span className={`chip shrink-0 ${tool.available ? "border-success-border bg-success-soft text-success" : "border-warning-border bg-warning-soft text-warning"}`}>
                   {tool.available ? "ready" : "missing"}
                 </span>
               </div>
@@ -567,7 +572,7 @@ export function SettingsPage() {
                     onClick={() => void copyInstallCommand(tool.name, tool.installCommand)}
                     aria-label={`Copy ${tool.name} install command`}
                   >
-                    {copiedTool === tool.name ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}
+                    {copiedTool === tool.name ? <Check size={12} className="text-success" /> : <Copy size={12} />}
                     {copiedTool === tool.name ? "Copied" : "Copy"}
                   </button>
                 </div>
@@ -602,9 +607,9 @@ export function SettingsPage() {
         description="Native messaging host for Chrome, Edge, Brave, Vivaldi, Opera, Firefox and LibreWolf."
       >
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] p-3">
             <div className="flex items-center gap-2.5">
-              <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${integration?.registered ? "bg-emerald-400/10 text-emerald-300" : "bg-slate-400/10 text-slate-300"}`}>
+              <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${integration?.registered ? "bg-success-soft text-success" : "bg-[var(--surface-deep)] text-muted"}`}>
                 <ShieldCheck size={16} />
               </div>
               <div>
@@ -634,9 +639,9 @@ export function SettingsPage() {
 
           <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {(integration?.browsers ?? []).map((b) => (
-              <div key={b.id} className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-1.5">
+              <div key={b.id} className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-deep)] px-2.5 py-1.5">
                 <span className="text-[11px] text-muted">{b.browser}</span>
-                <span className={`text-[9.5px] font-medium ${b.nativeHostRegistered ? "text-emerald-300" : b.enabled ? "text-amber-300" : "text-subtle"}`}>
+                <span className={`text-[9.5px] font-medium ${b.nativeHostRegistered ? "text-success" : b.enabled ? "text-warning" : "text-subtle"}`}>
                   {b.nativeHostRegistered ? "registered" : b.enabled ? "detected" : "not found"}
                 </span>
               </div>
@@ -646,7 +651,7 @@ export function SettingsPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3 text-[10.5px] leading-relaxed text-subtle">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] p-3 text-[10.5px] leading-relaxed text-subtle">
             <div className="mb-1 flex items-center gap-1.5 font-medium text-muted">
               <Info size={12} /> Setup
             </div>
@@ -673,7 +678,7 @@ export function SettingsPage() {
               ["onFailed", "Download failed"],
               ["onScheduled", "Scheduled actions"],
             ].map(([key, label]) => (
-              <label key={key} className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-1.5">
+              <label key={key} className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-deep)] px-2.5 py-1.5">
                 <span className="text-[11px] text-muted">{label}</span>
                 <Toggle
                   checked={draft.notifications[key as keyof Settings["notifications"]] as boolean}
@@ -682,7 +687,7 @@ export function SettingsPage() {
                 />
               </label>
             ))}
-            <label className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-1.5">
+            <label className="flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-deep)] px-2.5 py-1.5">
               <span className="text-[11px] text-muted">Play sound</span>
               <Toggle
                 checked={draft.notifications.sound}
@@ -726,7 +731,7 @@ export function SettingsPage() {
             checked={draft.confirmOnExit}
             onChange={(v) => set("confirmOnExit", v)}
           />
-          <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2">
+          <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] px-3 py-2">
             <div>
               <div className="text-[12px] font-medium text-[var(--text)]">On manual launch</div>
               <div className="text-[10px] text-subtle">Open the dashboard or stay in the tray. Startup launches always stay in the tray.</div>
@@ -755,7 +760,7 @@ export function SettingsPage() {
             checked={draft.autoUpdateCheck}
             onChange={(v) => set("autoUpdateCheck", v)}
           />
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-[12px] font-medium text-[var(--text)]">Installed version</div>
@@ -788,7 +793,7 @@ export function SettingsPage() {
               </div>
             </div>
             {updateInfo?.available && updateInfo.notes && (
-              <pre className="mt-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--panel-strong)] p-2.5 font-sans text-[10px] leading-relaxed text-muted">
+              <pre className="mt-2.5 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 font-sans text-[10px] leading-relaxed text-muted">
                 {updateInfo.notes.slice(0, 1200)}
               </pre>
             )}
@@ -803,7 +808,7 @@ export function SettingsPage() {
       <Section
         icon={<FolderTree size={15} />}
         title="Categories"
-        description="File-type routing rules. Custom categories appear in the sidebar."
+        description="File-type routing rules. Custom categories stay active without cluttering navigation."
         action={
           <button
             className="btn h-7 px-2.5 text-[10.5px]"
@@ -814,7 +819,7 @@ export function SettingsPage() {
         }
       >
         <div className="overflow-hidden rounded-xl border border-[var(--border)]">
-          <div className="grid grid-cols-[1fr_1.4fr_90px] gap-2 border-b border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-subtle">
+          <div className="grid grid-cols-[1fr_1.4fr_90px] gap-2 border-b border-[var(--border)] bg-[var(--surface-deep)] px-3 py-1.5 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-subtle">
             <span>Category</span>
             <span>Extensions</span>
             <span className="text-right">Actions</span>
@@ -846,7 +851,7 @@ export function SettingsPage() {
                 </button>
                 {!c.builtin && (
                   <button
-                    className="icon-btn h-6 w-6 hover:!text-rose-300"
+                    className="icon-btn danger-hover h-6 w-6"
                     onClick={() => void deleteCategory(c)}
                     title="Delete"
                   >
@@ -859,7 +864,7 @@ export function SettingsPage() {
         </div>
       </Section>
 
-      <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] px-4 py-3">
+      <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] px-4 py-3">
         <div className="flex items-center gap-2 text-[10.5px] text-subtle">
           <Monitor size={13} />
           FDMX v{info?.version ?? "1.0.0"} · SQLite WAL · local-only engine
@@ -871,9 +876,9 @@ export function SettingsPage() {
       </div>
 
       {dirty && (
-        <div className="fixed bottom-4 left-[250px] right-4 z-30 flex items-center justify-between rounded-xl border border-[rgb(var(--accent)/0.4)] bg-[var(--panel-solid)] px-4 py-2.5 shadow-2xl">
+        <div className="settings-save-bar panel-strong fixed bottom-4 left-[252px] right-4 z-30 flex items-center justify-between rounded-2xl px-4 py-3">
           <div className="flex items-center gap-2 text-[11.5px] text-muted">
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400" /> You have unsaved changes
+            <span className="h-1.5 w-1.5 rounded-full bg-warning" /> You have unsaved changes
           </div>
           <div className="flex items-center gap-2">
             <button className="btn btn-ghost h-7 px-2.5 text-[10.5px]" onClick={reset}>
@@ -945,7 +950,7 @@ export function SettingsPage() {
                 </button>
               </div>
             </div>
-            <div className="flex items-start gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-2 text-[10px] text-subtle">
+            <div className="flex items-start gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-deep)] px-2.5 py-2 text-[10px] text-subtle">
               <HardDrive size={11} className="mt-0.5 shrink-0" />
               Extensions are matched at add time when automatic categorization is enabled.
             </div>
@@ -971,9 +976,9 @@ function Section({
 }) {
   return (
     <section className="panel overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-5 py-3.5">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--panel-strong)] text-[rgb(var(--accent))]">
+          <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-primary-border bg-primary-soft text-primary-strong">
             {icon}
           </div>
           <div>
@@ -983,7 +988,7 @@ function Section({
         </div>
         {action}
       </div>
-      <div className="px-4 py-3.5">{children}</div>
+      <div className="px-5 py-4">{children}</div>
     </section>
   );
 }
@@ -1002,7 +1007,7 @@ function SwitchRow({
   disabled?: boolean;
 }) {
   return (
-    <div className={`flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2 ${disabled ? "opacity-50" : ""}`}>
+    <div className={`flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] px-3.5 py-3 ${disabled ? "opacity-50" : ""}`}>
       <div className="min-w-0 pr-4">
         <div className="text-[12px] font-medium text-[var(--text)]">{title}</div>
         <div className="mt-0.5 text-[10px] leading-snug text-subtle">{desc}</div>
@@ -1031,7 +1036,7 @@ function Slider({
     <div>
       <div className="flex items-center justify-between">
         <label className="label mb-0">{label}</label>
-        <span className="rounded-md bg-[rgb(var(--accent)/0.14)] px-1.5 py-0.5 text-[10.5px] font-semibold accent-text tabular">
+        <span className="rounded-md bg-primary-soft px-1.5 py-0.5 text-[10.5px] font-semibold text-primary-strong tabular">
           {value}
         </span>
       </div>

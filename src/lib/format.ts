@@ -100,19 +100,19 @@ export function statusLabel(status: string): string {
 export function statusTone(status: string): string {
   switch (status) {
     case "downloading":
-      return "text-sky-300 bg-sky-400/10 border-sky-400/20";
+      return "text-info bg-info-soft border-info-border";
     case "seeding":
-      return "text-violet-300 bg-violet-400/10 border-violet-400/20";
+      return "text-primary-strong bg-primary-soft border-primary-border";
     case "queued":
-      return "text-amber-300 bg-amber-400/10 border-amber-400/20";
+      return "text-warning bg-warning-soft border-warning-border";
     case "paused":
-      return "text-ink-300 bg-white/5 border-white/10";
+      return "text-muted bg-[var(--surface-deep)] border-[var(--border)]";
     case "completed":
-      return "text-emerald-300 bg-emerald-400/10 border-emerald-400/20";
+      return "text-success bg-success-soft border-success-border";
     case "failed":
-      return "text-rose-300 bg-rose-400/10 border-rose-400/20";
+      return "text-danger bg-danger-soft border-danger-border";
     default:
-      return "text-ink-300 bg-white/5 border-white/10";
+      return "text-muted bg-[var(--surface-deep)] border-[var(--border)]";
   }
 }
 

@@ -180,6 +180,37 @@ pub struct AddDownloadRequest {
     pub torrent_data: Option<String>,
     #[serde(default)]
     pub torrent_name: Option<String>,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadRequest {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub filename: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub mime: Option<String>,
+    #[serde(default)]
+    pub referer: Option<String>,
+    #[serde(default)]
+    pub source_page: Option<String>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+    #[serde(default)]
+    pub cookies: Option<String>,
+    #[serde(default)]
+    pub headers: Option<HashMap<String, String>>,
+    #[serde(default)]
+    pub total_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -428,8 +459,6 @@ pub struct Settings {
     #[serde(default = "crate::util::default_download_dir_string")]
     pub download_dir: String,
     #[serde(default = "default_true")]
-    pub ask_download_dir: bool,
-    #[serde(default = "default_true")]
     pub ask_video_quality: bool,
     #[serde(default)]
     pub clipboard_monitor: bool,
@@ -495,7 +524,7 @@ fn default_theme() -> String {
     "system".into()
 }
 fn default_accent() -> String {
-    "#7c5cff".into()
+    "#9becce".into()
 }
 fn default_language() -> String {
     "en".into()
@@ -532,7 +561,6 @@ impl Default for Settings {
             accent: default_accent(),
             language: default_language(),
             download_dir: crate::util::default_download_dir_string(),
-            ask_download_dir: true,
             ask_video_quality: true,
             clipboard_monitor: false,
             auto_update_check: true,
@@ -580,6 +608,9 @@ impl Settings {
             && !self.theme.eq_ignore_ascii_case("system")
         {
             self.theme = "system".into();
+        }
+        if self.accent.eq_ignore_ascii_case("#7c5cff") || self.accent.trim().is_empty() {
+            self.accent = default_accent();
         }
         if self.download_dir.trim().is_empty() {
             self.download_dir = crate::util::default_download_dir_string();

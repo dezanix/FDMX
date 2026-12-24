@@ -3,29 +3,36 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>FDMX</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <header class="head">
       <div class="logo" aria-hidden="true">
-        <svg width="30" height="30" viewBox="0 0 48 48" fill="none">
+        <svg width="34" height="34" viewBox="0 0 48 48" fill="none">
           <defs>
-            <linearGradient id="g" x1="6" y1="4" x2="44" y2="46" gradientUnits="userSpaceOnUse">
-              <stop stop-color="#7c5cff" />
-              <stop offset="1" stop-color="#22d3ee" />
+            <linearGradient id="tile" x1="4" y1="2" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#FFFFFF" />
+              <stop offset="1" stop-color="#E8EAE3" />
+            </linearGradient>
+            <linearGradient id="mint" x1="11" y1="9" x2="37" y2="39" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#B0F5D5" />
+              <stop offset="1" stop-color="#85E3BD" />
             </linearGradient>
           </defs>
-          <rect width="48" height="48" rx="13" fill="url(#g)" />
-          <path d="M24 11.5v16.2m0 0 6.2-6.2M24 27.7l-6.2-6.2" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M14.5 33.5h19" stroke="#fff" stroke-opacity=".9" stroke-width="3.4" stroke-linecap="round" />
+          <rect x="2" y="2" width="44" height="44" rx="14" fill="url(#tile)" stroke="#D9D8D1" stroke-width="1.5" />
+          <circle cx="24" cy="24" r="14" fill="url(#mint)" />
+          <circle cx="24" cy="24" r="14" stroke="#FFFFFF" stroke-opacity=".38" stroke-width="1" />
+          <path d="M17 14.5h13M17 14.5v19M17 23.5h9" stroke="#1E3A33" stroke-width="3.1" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M31.5 20.5v10.5m0 0 3.4-3.4M31.5 31l-3.4-3.4" stroke="#1E3A33" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
       </div>
       <div class="brand">
-        <strong>FAHIM DOWNLOAD</strong>
-        <span>FDMX · BY FAHIM</span>
+        <strong>FDMX</strong>
+        <span>FAHIM DOWNLOAD MANAGER</span>
       </div>
-      <span id="status" class="pill off">Checking…</span>
+      <span id="status" class="pill off">Checking...</span>
     </header>
 
     <main>
@@ -56,24 +63,21 @@
             <span></span>
           </label>
         </div>
-        <p class="hint">Detected streams are listed in FDMX → Videos. Alt+click a link to send it straight to FDMX.</p>
+        <p class="hint">Detected streams are listed in FDMX under Videos. Alt+click a link to send it straight to FDMX.</p>
       </section>
 
       <section class="panel">
         <div class="panel-head">
-          <span>Take over browser downloads</span>
-          <label class="switch">
-            <input id="takeover" type="checkbox" checked />
-            <span></span>
-          </label>
+          <span>Browser downloads</span>
+          <span class="pill on">Always on</span>
         </div>
-        <p class="hint">Every normal website download is sent to FDMX. Turn this off to keep Chrome's downloader.</p>
+        <p class="hint">Every website download is sent to FDMX automatically. If FDMX cannot be started, the download continues in your browser so nothing is lost.</p>
       </section>
     </main>
 
     <footer>
       <span>Local &amp; private · no accounts</span>
-      <span id="host-line" class="muted">com.fdmx.host</span>
+      <span id="host-line" class="muted">com.fdmx.host · v1.4.1</span>
     </footer>
 
     <script src="popup.js"></script>

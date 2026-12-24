@@ -111,7 +111,6 @@ export const events = {
   media: "fdmx://media",
   mediaRemoved: "fdmx://media-removed",
   chooseQuality: "fdmx://choose-quality",
-  renameDownload: "fdmx://rename-download",
   notification: "fdmx://notification",
   openAdd: "fdmx://open-add",
   trayOpen: "fdmx://tray-open",

@@ -21,9 +21,9 @@ Open the latest release page: `https://github.com/dezanix/FDMX/releases/latest`
 
 | File | What it is | Use it when |
 | --- | --- | --- |
-| `FDMX-1.3.0-Windows.zip` | All-in-one ZIP: setup, both browser extensions, install guide, licenses | You want everything in one download |
-| `FDMX_1.3.0_x64-setup.exe` | Normal Windows installer (NSIS, per-user) | Recommended for most people |
-| `FDMX_1.3.0_x64_en-US.msi` | Windows Installer package | You prefer MSI or deploy with IT tools |
+| `FDMX-1.4.1-Windows.zip` | All-in-one ZIP: setup, both browser extensions, install guide, licenses | You want everything in one download |
+| `FDMX_1.4.1_x64-setup.exe` | Normal Windows installer (NSIS, per-user) | Recommended for most people |
+| `FDMX_1.4.1_x64_en-US.msi` | Windows Installer package | You prefer MSI or deploy with IT tools |
 | `FDMX-portable.zip` | Portable build, no installation | You want to run FDMX from a folder or USB drive |
 | `FDMX-extension-chrome.zip` | Browser extension for Chromium browsers | Chrome, Edge, Brave, Vivaldi, Opera |
 | `FDMX-extension-firefox.zip` | Browser extension for Firefox | Mozilla Firefox |
@@ -34,46 +34,46 @@ The all-in-one ZIP contains the EXE setup, ready-to-load `extensions\chrome` and
 
 ## Install from the all-in-one ZIP
 
-1. Download `FDMX-1.3.0-Windows.zip`.
+1. Download `FDMX-1.4.1-Windows.zip`.
 2. Right-click the ZIP, choose **Extract All...**, pick a folder, and click **Extract**.
-3. Open the extracted folder and run `FDMX_1.3.0_x64-setup.exe`.
+3. Open the extracted folder and run `FDMX_1.4.1_x64-setup.exe`.
 4. Follow the normal installer steps below.
 5. To add the browser integration, load `extensions\chrome` or `extensions\firefox` as described in **Install the browser extension**.
 
 ## Install with the recommended EXE installer
 
-1. Download `FDMX_1.3.0_x64-setup.exe` from the release page.
-2. Open your **Downloads** folder and double-click `FDMX_1.3.0_x64-setup.exe`.
+1. Download `FDMX_1.4.1_x64-setup.exe` from the release page.
+2. Open your **Downloads** folder and double-click `FDMX_1.4.1_x64-setup.exe`.
 3. If Windows shows **Windows protected your PC**, click **More info**, then click **Run anyway**. FDMX is not code-signed, so this warning can appear.
 4. The **FDMX Setup** wizard opens. Click **Next**.
 5. Keep the default install location, or click **Browse...** and choose another folder. Click **Next**.
 6. Click **Install** and wait for the progress bar to finish.
 7. Leave **Run FDMX** checked if you want to open the app immediately, then click **Finish**.
 8. If you did not leave it checked, open the Start menu, search for **FAHIM Download Manager**, and click it.
-9. In FDMX, open **Settings > About** and confirm the version is **1.3.0**.
+9. In FDMX, open **Settings > About** and confirm the version is **1.4.1**.
 
 The EXE installer is per-user and installs to `%LOCALAPPDATA%\FDMX`, so it normally does not ask for administrator rights.
 
 ## Install with the MSI package
 
-1. Download `FDMX_1.3.0_x64_en-US.msi`.
+1. Download `FDMX_1.4.1_x64_en-US.msi`.
 2. Double-click the file.
 3. If Windows asks **Do you want to allow this app to make changes to your device?**, click **Yes**. The MSI may require administrator approval.
 4. Click **Next** on the welcome screen.
 5. Accept the license terms if shown, then click **Next**.
 6. Keep the default destination folder or choose another one, then click **Next**.
 7. Click **Install**, wait for the progress bar, then click **Finish**.
-8. Launch **FAHIM Download Manager** from the Start menu and confirm **1.3.0** in **Settings > About**.
+8. Launch **FAHIM Download Manager** from the Start menu and confirm **1.4.1** in **Settings > About**.
 
 Use either the EXE or the MSI, not both. If FDMX is already installed, the new package upgrades the existing copy.
 
 ## Upgrade from an older version
 
 1. Right-click the FDMX tray icon and choose **Quit FDMX**. Do not install while the app is running.
-2. Download the new `FDMX_1.3.0_x64-setup.exe`.
+2. Download the new `FDMX_1.4.1_x64-setup.exe`.
 3. Run it and follow the same steps as the normal installer.
 4. Your settings, download history, and existing files are kept.
-5. Confirm **1.3.0** in **Settings > About**, then start FDMX again.
+5. Confirm **1.4.1** in **Settings > About**, then start FDMX again.
 
 ## Portable use (no installation)
 
@@ -128,15 +128,15 @@ Firefox temporary add-ons are removed when Firefox restarts. Load the add-on aga
 - Click the toolbar icon, paste a URL, and click the download button.
 - Right-click a link, image, or video and choose **Download with FDMX**.
 - Hold **Alt** and click a link to send it to FDMX.
-- Keep **Take over browser downloads** enabled in the popup if you want normal browser downloads sent to FDMX.
-- When a browser download is taken over, FDMX opens the **Rename download** dialog. Type the file name and click **Start download**. The file is saved in your default download folder.
-- If a name already exists, FDMX saves the new file as `name (1).ext`.
-- For supported video pages, FDMX opens the quality picker. Choose a resolution or audio only, optionally edit the file name, then click the download button.
+- Browser downloads are taken over automatically; there is no takeover toggle. If FDMX is closed, it is launched in the background automatically.
+- If FDMX cannot start or rejects the download, the download continues in the browser so nothing is lost.
+- The file is saved directly to your default download folder. No folder or rename prompt is shown; if a name already exists, FDMX saves the new file as `name (1).ext`.
+- For supported video pages, FDMX opens the quality picker. Choose a resolution or audio only, then click the download button.
 
 ## First run
 
 - The default download folder is `%USERPROFILE%\Downloads\FDMX`. Change it in **Settings > Downloads**.
-- Downloads always use the default folder. FDMX asks only for the file name on browser downloads; duplicate names are saved as `name (1).ext`.
+- Downloads always use the default folder. Duplicate names are saved as `name (1).ext`.
 - **Ask for video quality** is on by default for single supported video-page URLs. Pick a resolution or audio-only before the download starts; the picker also has a file-name field and saves to the default folder. Disable it in **Settings > Downloads** to use the best available quality.
 - Add a download with **New download** (`Ctrl+N`), paste one or more URLs, or drag data from the browser.
 - Active downloads appear on the Overview and Downloads pages. Completed files can be opened with the default app, revealed in Explorer, renamed, or permanently deleted from PC with confirmation. Rename updates both the file on disk and its history record; delete removes both. File names are sanitized, and the original extension is kept when omitted.
@@ -155,8 +155,8 @@ Firefox temporary add-ons are removed when Firefox restarts. Load the add-on aga
 - **Installer says FDMX is running**: right-click the tray icon, choose **Quit FDMX**, then run the installer again.
 - **SmartScreen blocks the installer**: click **More info**, then **Run anyway**.
 - **The app opens a blank window**: install Microsoft Edge WebView2 Runtime.
-- **The extension does not show "FDMX running"**: start FDMX (the native host auto-registers on first launch), click **Register browser integration** again if needed, then reload the extension.
-- **Browser downloads still open in Chrome**: open the extension popup and enable **Take over browser downloads**.
+- **The extension does not show "FDMX running"**: start FDMX or use any send/download action (the native host launches it in the background), click **Register browser integration** again if needed, then reload the extension.
+- **Browser downloads still open in Chrome**: reload the extension after updating it and confirm the native host is registered. If FDMX is unavailable the browser download is intentionally kept as a fallback.
 - **Load unpacked says the manifest is missing**: select the folder that directly contains `manifest.json`, not its parent folder.
 - **Video downloads or merging fail**: install `yt-dlp` and FFmpeg with the commands above, restart FDMX or click **Re-detect tools** in the missing-tools popup or **Settings > Downloads**, then retry. For the portable build, keep `fdmx-desktop.exe` and `fdmx-nmh.exe` together.
 

@@ -166,8 +166,8 @@ export function OverviewPage() {
               { icon: <Download size={15} />, title: "Media aware", body: "HLS and DASH streams with quality selection." },
               { icon: <HardDrive size={15} />, title: "Local & private", body: "No cloud, no telemetry, SQLite on disk." },
             ].map((f) => (
-              <div key={f.title} className="bg-[var(--panel)] px-5 py-4">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] text-[rgb(var(--accent))]">
+              <div key={f.title} className="bg-[var(--surface)] px-5 py-4">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-primary-border bg-primary-soft text-primary-strong">
                   {f.icon}
                 </div>
                 <div className="mt-2 text-[12px] font-semibold text-[var(--text)]">{f.title}</div>
@@ -231,7 +231,7 @@ export function OverviewPage() {
               className="panel panel-hover flex w-full items-center gap-3 p-3.5 text-left"
               onClick={() => setPage("video")}
             >
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-[rgb(var(--accent)/0.25)] bg-[rgb(var(--accent)/0.12)] accent-text">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-primary-border bg-primary-soft text-primary-strong">
                 <Download size={16} />
               </div>
               <div className="min-w-0 flex-1">
@@ -253,7 +253,7 @@ export function OverviewPage() {
                   <ArrowDownToLine size={14} className="accent-text" />
                   <span className="text-[12px] font-semibold text-[var(--text)]">Active downloads</span>
                   {activeCount > 0 && (
-                    <span className="chip border-sky-400/20 bg-sky-400/10 px-1.5 py-0 text-sky-300">
+                    <span className="chip border-info-border bg-info-soft px-1.5 py-0 text-info">
                       {activeCount}
                     </span>
                   )}
@@ -276,7 +276,7 @@ export function OverviewPage() {
             <div className="panel">
               <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
                 <div className="flex items-center gap-2">
-                  <Clock3 size={14} className="text-amber-300" />
+                  <Clock3 size={14} className="text-warning" />
                   <span className="text-[12px] font-semibold text-[var(--text)]">Up next</span>
                 </div>
                 <button className="text-[10.5px] font-medium accent-text hover:underline" onClick={() => setPage("queued")}>
@@ -311,7 +311,7 @@ export function OverviewPage() {
           <div className="panel">
             <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <div className="flex items-center gap-2">
-                <CheckCheck size={14} className="text-emerald-300" />
+                <CheckCheck size={14} className="text-success" />
                 <span className="text-[12px] font-semibold text-[var(--text)]">Recently completed</span>
               </div>
               <button className="text-[10.5px] font-medium accent-text hover:underline" onClick={() => setPage("completed")}>
@@ -336,7 +336,7 @@ function Row({ label, value, tone }: { label: string; value: string; tone?: "ok"
   return (
     <div className="flex items-center justify-between">
       <span className="text-subtle">{label}</span>
-      <span className={tone === "ok" ? "text-emerald-300" : "text-muted"}>{value}</span>
+      <span className={tone === "ok" ? "text-success" : "text-muted"}>{value}</span>
     </div>
   );
 }
@@ -349,13 +349,13 @@ function DiskRing({ used, free }: { used: number; free: number }) {
   return (
     <div className="relative h-[70px] w-[70px] shrink-0">
       <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
-        <circle cx="32" cy="32" r={r} fill="none" stroke="rgba(148,163,184,0.16)" strokeWidth="7" />
+        <circle cx="32" cy="32" r={r} fill="none" stroke="var(--border)" strokeWidth="7" />
         <circle
           cx="32"
           cy="32"
           r={r}
           fill="none"
-          stroke="rgb(var(--accent))"
+          stroke="var(--primary)"
           strokeWidth="7"
           strokeLinecap="round"
           strokeDasharray={`${c * ratio} ${c}`}

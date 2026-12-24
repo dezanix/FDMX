@@ -15,6 +15,7 @@ use crate::media;
 use crate::models::*;
 use crate::speed::{RateLimiter, SpeedMeter};
 use crate::util;
+use futures_util::StreamExt;
 use librqbit::api::TorrentIdOrHash;
 use librqbit::ManagedTorrent;
 use parking_lot::{Mutex, RwLock};
@@ -57,6 +58,11 @@ pub enum EngineEvent {
 pub struct EngineConfig {
     pub version: String,
     pub exe_dir: Option<PathBuf>,
+}
+
+pub struct UploadReservation {
+    pub download: Download,
+    pub temp_path: PathBuf,
 }
 
 #[derive(Clone)]
@@ -149,6 +155,13 @@ impl Engine {
     }
 
     pub async fn suggest_filename(&self, req: &AddDownloadRequest) -> Option<String> {
+        if req
+            .method
+            .as_deref()
+            .is_some_and(|m| !m.eq_ignore_ascii_case("GET"))
+        {
+            return None;
+        }
         let requested_kind = req.kind.as_deref().unwrap_or("");
         if requested_kind.is_empty() && site::is_supported_page(&req.url) {
             return None;
@@ -171,6 +184,9 @@ impl Engine {
             username: req.username.clone(),
             password: req.password.clone(),
             referer: req.referer.clone(),
+            method: req.method.clone(),
+            body: req.body.clone(),
+            content_type: req.content_type.clone(),
         };
         let client = self.client();
         let probe = tokio::time::timeout(
@@ -427,6 +443,9 @@ impl Engine {
             "sourcePage": req.source_page.clone().or(req.referer.clone()),
             "siteFormat": req.format,
             "siteAudioOnly": site_audio,
+            "method": req.method.clone().map(|m| m.to_ascii_uppercase()),
+            "postBodyEnc": req.body.as_deref().filter(|b| !b.is_empty()).map(crate::secret::protect),
+            "contentType": req.content_type.clone(),
         });
         if kind == DownloadKind::Torrent {
             let source = torrent_data.clone().unwrap_or_else(|| url.clone());
@@ -490,6 +509,201 @@ impl Engine {
         self.db.log_event(Some(&dl.id), "added", Some(&dl.url))?;
         self.emit_changed(&dl);
         self.notify.notify_waiters();
+        Ok(dl)
+    }
+
+    pub fn reserve_upload(&self, req: UploadRequest) -> Result<UploadReservation> {
+        let settings = self.settings();
+        let declared = req
+            .filename
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| req.title.as_deref().filter(|s| !s.trim().is_empty()))
+            .map(str::to_string)
+            .unwrap_or_else(|| util::filename_from_url(&req.url));
+        let declared = util::sanitize_filename(&declared);
+        let mime = req
+            .mime
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let mut filename = if util::has_usable_extension(&declared) {
+            declared
+        } else {
+            util::apply_mime_extension(&declared, mime.as_deref())
+        };
+        let directory = settings.download_dir.clone();
+        let dir_path = PathBuf::from(&directory);
+        if !dir_path.is_absolute() {
+            return Err(Error::Message(
+                "download directory must be an absolute path".into(),
+            ));
+        }
+        util::ensure_dir(&dir_path)?;
+        let category = if settings.auto_categorize {
+            util::categorize(
+                &util::extension_of(&filename),
+                &self.custom_category_extensions(),
+            )
+        } else {
+            "Other".to_string()
+        };
+        let name_path = Path::new(&filename);
+        let stem = name_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("download")
+            .to_string();
+        let ext = name_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| format!(".{s}"))
+            .unwrap_or_default();
+        let mut suffix = 0u32;
+        let (final_path, temp_path) = loop {
+            let candidate = if suffix == 0 {
+                filename.clone()
+            } else {
+                format!("{stem} ({suffix}){ext}")
+            };
+            let final_path = dir_path.join(&candidate);
+            let temp_path = PathBuf::from(format!("{}.fdmxpart", final_path.display()));
+            if !final_path.exists() && !temp_path.exists() {
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temp_path)
+                {
+                    Ok(_) => break (final_path, temp_path),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        suffix += 1;
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            suffix += 1;
+            if suffix > 100_000 {
+                return Err(Error::Message("could not reserve an upload filename".into()));
+            }
+        };
+        if let Some(name) = final_path.file_name().and_then(|s| s.to_str()) {
+            filename = name.to_string();
+        }
+        let inline = req.url.starts_with("data:") || req.url.starts_with("blob:");
+        let stored_url = if inline || req.url.trim().is_empty() {
+            req.source_page
+                .clone()
+                .or_else(|| req.referer.clone())
+                .or_else(|| req.title.clone())
+                .unwrap_or_else(|| filename.clone())
+        } else {
+            req.url.clone()
+        };
+        let cookies_enc = req.cookies.as_deref().map(crate::secret::protect);
+        let headers_json = req.headers.as_ref().map(|h| {
+            serde_json::to_value(h.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>())
+                .unwrap_or(serde_json::Value::Null)
+        });
+        let now = util::now_rfc3339();
+        let meta = serde_json::json!({
+            "headers": headers_json,
+            "cookiesEnc": cookies_enc,
+            "userAgent": req.user_agent,
+            "referer": req.referer,
+            "sourcePage": req.source_page,
+            "title": req.title,
+            "uploaded": true,
+            "originalUrl": if inline { None } else { Some(req.url) },
+            "expectedBytes": req.total_bytes,
+        });
+        let dl = Download {
+            id: uuid::Uuid::new_v4().to_string(),
+            url: stored_url,
+            final_url: None,
+            filename,
+            directory,
+            file_path: Some(final_path.to_string_lossy().to_string()),
+            temp_path: Some(temp_path.to_string_lossy().to_string()),
+            category,
+            kind: DownloadKind::Http,
+            status: DownloadStatus::Downloading,
+            total_bytes: req.total_bytes.unwrap_or(0),
+            downloaded_bytes: 0,
+            resumable: false,
+            connections: 1,
+            active_connections: 0,
+            priority: settings.default_priority,
+            speed_limit: None,
+            max_connections: None,
+            mime_type: mime,
+            etag: None,
+            last_modified: None,
+            checksum_algorithm: None,
+            checksum_expected: None,
+            checksum_actual: None,
+            error: None,
+            retry_count: 0,
+            created_at: now.clone(),
+            started_at: Some(now.clone()),
+            completed_at: None,
+            updated_at: now,
+            peak_speed: 0,
+            meta: Some(meta),
+        };
+        Ok(UploadReservation {
+            download: dl,
+            temp_path,
+        })
+    }
+
+    pub fn finish_upload(&self, reservation: UploadReservation) -> Result<Download> {
+        let mut dl = reservation.download;
+        let temp = reservation.temp_path;
+        if !temp.exists() {
+            return Err(Error::Message("the browser upload was not received".into()));
+        }
+        let dir = PathBuf::from(&dl.directory);
+        let mut final_path = dl
+            .file_path
+            .as_ref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| dir.join(&dl.filename));
+        if final_path.exists() {
+            final_path = util::unique_path(&dir, &dl.filename);
+        }
+        if let Some(parent) = final_path.parent() {
+            util::ensure_dir(parent)?;
+        }
+        std::fs::rename(&temp, &final_path)?;
+        let len = std::fs::metadata(&final_path)?.len();
+        if let Some(name) = final_path.file_name().and_then(|s| s.to_str()) {
+            dl.filename = name.to_string();
+        }
+        dl.file_path = Some(final_path.to_string_lossy().to_string());
+        dl.temp_path = None;
+        dl.status = DownloadStatus::Completed;
+        dl.total_bytes = len;
+        dl.downloaded_bytes = len;
+        dl.active_connections = 0;
+        dl.resumable = false;
+        dl.error = None;
+        let now = util::now_rfc3339();
+        dl.completed_at = Some(now.clone());
+        dl.updated_at = now;
+        self.db.save_download(&dl)?;
+        let _ = self.db.log_event(Some(&dl.id), "added", Some(&dl.url));
+        let _ = self.db.log_event(
+            Some(&dl.id),
+            "completed",
+            Some(&util::human_bytes(len)),
+        );
+        self.emit_changed(&dl);
+        let notifications = self.settings.read().notifications.clone();
+        if notifications.enabled && notifications.on_completed {
+            self.send_notification("completed", "Download complete".into(), dl.filename.clone());
+        }
         Ok(dl)
     }
 
@@ -1766,6 +1980,13 @@ async fn run_http(
     client: &reqwest::Client,
     ctx: &RequestContext,
 ) -> Result<()> {
+    if ctx
+        .method
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("POST"))
+    {
+        return run_http_post(engine, dl, handle, settings, client, ctx).await;
+    }
     let probe = http::probe(client, &dl.url, ctx, &settings.user_agent).await?;
     if handle.cancel.is_cancelled() {
         return Err(segmented::cancel_error(&handle.intent));
@@ -1991,6 +2212,132 @@ async fn run_http(
     dl.temp_path = None;
     dl.total_bytes = file_len;
     dl.downloaded_bytes = file_len;
+    Ok(())
+}
+
+async fn run_http_post(
+    _engine: &Arc<Engine>,
+    dl: &mut Download,
+    handle: &TaskHandle,
+    settings: &Settings,
+    client: &reqwest::Client,
+    ctx: &RequestContext,
+) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let dir = PathBuf::from(&dl.directory);
+    util::ensure_dir(&dir)?;
+    let final_target = dl
+        .file_path
+        .clone()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.join(&dl.filename));
+    let temp_path = dl
+        .temp_path
+        .clone()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(format!("{}.fdmxpart", final_target.display())));
+    if let Some(parent) = temp_path.parent() {
+        util::ensure_dir(parent)?;
+    }
+    handle.progress.downloaded.store(0, Ordering::Relaxed);
+    handle.progress.set_total(dl.total_bytes);
+    handle.meter.reset(0);
+    handle.progress.active_connections.store(1, Ordering::Relaxed);
+    handle.progress.segments_total.store(1, Ordering::Relaxed);
+    handle.progress.segments_done.store(0, Ordering::Relaxed);
+    *handle.segments.lock() = vec![Segment {
+        id: 0,
+        download_id: dl.id.clone(),
+        idx: 0,
+        start: 0,
+        end: dl.total_bytes.saturating_sub(1),
+        downloaded: 0,
+        status: "progress".into(),
+    }];
+    let mut attempt = 0u32;
+    let resp = loop {
+        if handle.cancel.is_cancelled() {
+            return Err(segmented::cancel_error(&handle.intent));
+        }
+        match http::send_post(client, &dl.url, ctx, &settings.user_agent).send().await {
+            Ok(resp) => break resp,
+            Err(e) => {
+                let error = Error::from(e);
+                attempt += 1;
+                if attempt > settings.max_retries || !error.is_transient() {
+                    return Err(error);
+                }
+                tokio::time::sleep(Duration::from_millis(300 * attempt as u64)).await;
+            }
+        }
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(Error::Status {
+            status: status.as_u16(),
+            url: dl.url.clone(),
+        });
+    }
+    dl.final_url = Some(resp.url().to_string());
+    if let Some(mime) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    {
+        dl.mime_type = Some(mime.to_string());
+    }
+    if let Some(len) = resp
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        dl.total_bytes = len;
+        handle.progress.set_total(len);
+        if let Some(seg) = handle.segments.lock().first_mut() {
+            seg.end = len.saturating_sub(1);
+        }
+    }
+    let mut file = tokio::fs::File::create(&temp_path).await?;
+    let mut stream = resp.bytes_stream();
+    let mut downloaded = 0u64;
+    while let Some(chunk) = stream.next().await {
+        if handle.cancel.is_cancelled() {
+            handle.progress.active_connections.store(0, Ordering::Relaxed);
+            return Err(segmented::cancel_error(&handle.intent));
+        }
+        let chunk = chunk.map_err(Error::from)?;
+        if chunk.is_empty() {
+            continue;
+        }
+        file.write_all(&chunk).await?;
+        downloaded += chunk.len() as u64;
+        handle.progress.add(chunk.len() as u64);
+        handle.meter.observe(downloaded, Instant::now());
+        if let Some(seg) = handle.segments.lock().first_mut() {
+            seg.downloaded = downloaded;
+        }
+    }
+    file.flush().await?;
+    drop(file);
+    if handle.cancel.is_cancelled() {
+        handle.progress.active_connections.store(0, Ordering::Relaxed);
+        return Err(segmented::cancel_error(&handle.intent));
+    }
+    handle.progress.active_connections.store(0, Ordering::Relaxed);
+    handle.progress.segments_done.store(1, Ordering::Relaxed);
+    let file_len = std::fs::metadata(&temp_path)?.len();
+    verify_checksum(dl, &temp_path).await?;
+    let final_path = util::unique_path(&dir, &dl.filename);
+    std::fs::rename(&temp_path, &final_path)?;
+    if let Some(name) = final_path.file_name().and_then(|n| n.to_str()) {
+        dl.filename = name.to_string();
+    }
+    dl.file_path = Some(final_path.to_string_lossy().to_string());
+    dl.temp_path = None;
+    dl.total_bytes = file_len;
+    dl.downloaded_bytes = file_len;
+    dl.resumable = false;
     Ok(())
 }
 

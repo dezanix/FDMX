@@ -276,7 +276,7 @@ export function AddDownloadModal() {
             spellCheck={false}
           />
           {torrentFile && (
-            <div className="mt-1.5 flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--panel)] px-2.5 py-1.5 text-[11px]">
+            <div className="mt-1.5 flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] px-2.5 py-1.5 text-[11px]">
               <span className="truncate text-muted">{torrentFile.name}</span>
               <button
                 className="ml-2 shrink-0 text-subtle hover:text-[var(--text)]"
@@ -288,7 +288,7 @@ export function AddDownloadModal() {
             </div>
           )}
           {error && (
-            <div className="mt-1.5 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+            <div className="mt-1.5 rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger">
               {error}
             </div>
           )}
@@ -331,12 +331,12 @@ export function AddDownloadModal() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] p-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted">
               <Gauge size={13} /> Connections
             </div>
-            <span className="rounded-md bg-[rgb(var(--accent)/0.14)] px-1.5 py-0.5 text-[11px] font-semibold accent-text tabular">
+            <span className="rounded-md bg-primary-soft px-1.5 py-0.5 text-[11px] font-semibold text-primary-strong tabular">
               {connections}
             </span>
           </div>
@@ -370,7 +370,7 @@ export function AddDownloadModal() {
               </span>
             </div>
           </div>
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2">
+          <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] px-3 py-2.5">
             <div>
               <div className="text-[12px] font-medium text-[var(--text)]">Start immediately</div>
               <div className="text-[10px] text-subtle">Otherwise it waits in the queue</div>
@@ -380,7 +380,7 @@ export function AddDownloadModal() {
         </div>
 
         <button
-          className="flex w-full items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-left"
+          className="flex w-full items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] px-3 py-2.5 text-left transition-colors hover:border-[var(--border-strong)]"
           onClick={() => setAdvanced((v) => !v)}
           type="button"
         >
@@ -391,7 +391,7 @@ export function AddDownloadModal() {
         </button>
 
         {advanced && (
-          <div className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
+          <div className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] p-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="label">Referer</label>
@@ -442,7 +442,7 @@ export function AddDownloadModal() {
           </div>
         )}
 
-        <div className="flex items-start gap-2 rounded-xl border border-[rgb(var(--accent)/0.18)] bg-[rgb(var(--accent)/0.06)] px-3 py-2 text-[10.5px] leading-relaxed text-muted">
+        <div className="flex items-start gap-2 rounded-2xl border border-primary-border bg-primary-soft px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
           <Sparkles size={13} className="mt-0.5 shrink-0 accent-text" />
           <span>
             Segmented transfers, automatic retry and resume are enabled by default. Servers without range

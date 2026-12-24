@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
-const shared = ["background.js", "content.js", "popup.html", "popup.css", "popup.js"];
+const shared = ["background.js", "content.js", "blob-hook.js", "popup.html", "popup.css", "popup.js"];
 
 async function copyCommon(target) {
   await mkdir(join(target, "icons"), { recursive: true });

@@ -185,11 +185,11 @@ export function MediaQualityModal() {
       )}
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl border border-rose-400/25 bg-rose-500/10 p-3 text-[12px] text-rose-200">
+        <div className="flex items-start gap-2 rounded-xl border border-danger-border bg-danger-soft p-3 text-[12px] text-danger">
           <AlertTriangle size={15} className="mt-0.5 shrink-0" />
           <div>
             <div className="font-semibold">Could not analyze this media</div>
-            <div className="mt-0.5 break-words text-[11px] text-rose-200/80">{error}</div>
+            <div className="mt-0.5 break-words text-[11px] text-danger">{error}</div>
           </div>
         </div>
       )}
@@ -204,11 +204,11 @@ export function MediaQualityModal() {
           </div>
 
           {probe.drm && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 p-3 text-[12px] text-amber-200">
+            <div className="flex items-start gap-2 rounded-xl border border-warning-border bg-warning-soft p-3 text-[12px] text-warning">
               <ShieldAlert size={15} className="mt-0.5 shrink-0" />
               <div>
                 <div className="font-semibold">DRM protected stream</div>
-                <div className="mt-0.5 text-[11px] text-amber-200/80">
+                <div className="mt-0.5 text-[11px] text-warning">
                   FDMX does not circumvent DRM or encryption. This content cannot be downloaded.
                 </div>
               </div>
@@ -244,13 +244,13 @@ export function MediaQualityModal() {
                   onClick={() => setSelected(v.id)}
                   className={`flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-all ${
                     active
-                      ? "border-[rgb(var(--accent)/0.55)] bg-[rgb(var(--accent)/0.1)]"
-                      : "border-[var(--border)] bg-[var(--panel)] hover:border-[var(--border-strong)]"
+                      ? "border-primary-border bg-primary-soft shadow-[var(--shadow-inset)]"
+                      : "border-[var(--border)] bg-[var(--surface-deep)] hover:border-[var(--border-strong)]"
                   } ${probe.drm ? "opacity-60" : ""}`}
                 >
                   <div
                     className={`flex h-8 w-8 items-center justify-center rounded-lg ${
-                      v.audioOnly ? "bg-rose-400/10 text-rose-300" : "bg-sky-400/10 text-sky-300"
+                      v.audioOnly ? "bg-danger-soft text-danger" : "bg-info-soft text-info"
                     }`}
                   >
                     {v.audioOnly ? <Music2 size={15} /> : <Sparkles size={15} />}
@@ -270,7 +270,7 @@ export function MediaQualityModal() {
                   <div
                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
                       active
-                        ? "border-[rgb(var(--accent))] bg-[rgb(var(--accent))] text-white"
+                        ? "border-transparent bg-primary text-primary-ink"
                         : "border-[var(--border-strong)]"
                     }`}
                   >
@@ -282,13 +282,13 @@ export function MediaQualityModal() {
           </div>
 
           {variants.length === 0 && !error && (
-            <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-4 text-[12px] text-muted">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] p-4 text-[12px] text-muted">
               No downloadable variants were found for this URL. It may be a regular file — add it from the
               New Download dialog instead.
             </div>
           )}
 
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3 text-[10.5px] leading-relaxed text-subtle">
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] p-3 text-[10.5px] leading-relaxed text-muted">
             {probe.kind === "site"
               ? "The selected video and audio are downloaded with yt-dlp and merged into one file. Audio-only saves the best available audio track."
               : "Segments are downloaded in parallel with resume support, then combined into a single file."}

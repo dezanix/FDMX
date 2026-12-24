@@ -49,6 +49,13 @@ function nowLocal(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function todayAt(hour: number): string {
+  const d = new Date();
+  d.setHours(hour, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(hour)}:00`;
+}
+
 function describe(task: SchedulerTask): string {
   switch (task.kind) {
     case "startAt":
@@ -215,7 +222,7 @@ export function SchedulerPage() {
             reset();
             setKind("startAt");
             setName("Night start");
-            setAt(nowLocal());
+            setAt(todayAt(23));
           }}
         />
       </div>
@@ -246,12 +253,12 @@ export function SchedulerPage() {
             {scheduler.map((task) => {
               const meta = KIND_META[task.kind];
               return (
-                <div key={task.id} className="flex items-center gap-3 px-4 py-3">
+                <div key={task.id} className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-[var(--surface-deep)]">
                   <div
                     className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
                       task.enabled
-                        ? "border-[rgb(var(--accent)/0.25)] bg-[rgb(var(--accent)/0.12)] accent-text"
-                        : "border-[var(--border)] bg-[var(--panel)] text-subtle"
+                        ? "border-primary-border bg-primary-soft text-primary-strong"
+                        : "border-[var(--border)] bg-[var(--surface-deep)] text-subtle"
                     }`}
                   >
                     {meta.icon}
@@ -274,7 +281,7 @@ export function SchedulerPage() {
                       <Pencil size={13} />
                     </button>
                     <button
-                      className="icon-btn hover:!border-rose-400/30 hover:!bg-rose-500/10 hover:!text-rose-300"
+                      className="icon-btn danger-hover"
                       onClick={() => void remove(task)}
                       title="Delete"
                     >
@@ -288,7 +295,7 @@ export function SchedulerPage() {
         )}
       </div>
 
-      <div className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3.5 py-3 text-[10.5px] leading-relaxed text-subtle">
+      <div className="flex items-start gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] px-3.5 py-3 text-[10.5px] leading-relaxed text-muted shadow-[var(--shadow-inset)]">
         <Clock3 size={13} className="mt-0.5 shrink-0" />
         <span>
           Schedules are evaluated by the local engine every few seconds. Times use your system clock and
@@ -335,8 +342,8 @@ export function SchedulerPage() {
                   onClick={() => setKind(k)}
                   className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition-colors ${
                     kind === k
-                      ? "border-[rgb(var(--accent)/0.5)] bg-[rgb(var(--accent)/0.09)]"
-                      : "border-[var(--border)] bg-[var(--panel)] hover:border-[var(--border-strong)]"
+                      ? "border-primary-border bg-primary-soft shadow-[var(--shadow-inset)]"
+                      : "border-[var(--border)] bg-[var(--surface-deep)] hover:border-[var(--border-strong)]"
                   }`}
                 >
                   <span className={`mt-0.5 ${kind === k ? "accent-text" : "text-subtle"}`}>{KIND_META[k].icon}</span>
@@ -381,7 +388,7 @@ export function SchedulerPage() {
             </div>
           )}
 
-          <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2.5">
+          <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] px-3.5 py-3 shadow-[var(--shadow-inset)]">
             <div>
               <div className="text-[12px] font-medium text-[var(--text)]">Enabled</div>
               <div className="text-[10px] text-subtle">Disabled schedules stay saved but do nothing.</div>
@@ -390,7 +397,7 @@ export function SchedulerPage() {
           </label>
 
           {error && (
-            <div className="rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300">
+            <div className="rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 text-[11px] text-danger">
               {error}
             </div>
           )}
@@ -414,9 +421,9 @@ function PresetCard({
   onClick: () => void;
 }) {
   const tones = {
-    sky: "text-sky-300 bg-sky-400/10 border-sky-400/20",
-    amber: "text-amber-300 bg-amber-400/10 border-amber-400/20",
-    emerald: "text-emerald-300 bg-emerald-400/10 border-emerald-400/20",
+    sky: "text-info bg-info-soft border-info-border",
+    amber: "text-warning bg-warning-soft border-warning-border",
+    emerald: "text-success bg-success-soft border-success-border",
   };
   return (
     <button className="panel panel-hover flex items-start gap-3 p-3.5 text-left" onClick={onClick}>

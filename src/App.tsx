@@ -8,14 +8,12 @@ import { useApp } from "./lib/store";
 import { api, events } from "./lib/api";
 import { isTauri } from "./lib/tauri";
 import type { DetectedMedia, Download, MediaRequest, ProgressBatch } from "./lib/types";
-import type { RenameRequest } from "./lib/store";
 import { Logo } from "./components/Brand";
 import { Sidebar } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Toasts } from "./components/UI";
 import { AddDownloadModal } from "./components/AddDownloadModal";
 import { MediaQualityModal } from "./components/MediaQualityModal";
-import { RenameDownloadModal } from "./components/RenameDownloadModal";
 import { MissingToolsModal } from "./components/MissingToolsModal";
 import { OverviewPage } from "./pages/Overview";
 import { DownloadsPage } from "./pages/DownloadsPage";
@@ -28,37 +26,36 @@ import { AboutPage } from "./pages/AboutPage";
 function Splash() {
   return (
     <motion.div
-      className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#06080c]"
+      className="fixed inset-0 z-[100] flex flex-col items-center justify-center splash-surface"
       initial={{ opacity: 1 }}
       exit={{ opacity: 0, scale: 1.015 }}
       transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
     >
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(700px_400px_at_50%_35%,rgba(124,92,255,0.18),transparent_70%)]" />
       <motion.div
         initial={{ opacity: 0, y: 14, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
         className="relative flex flex-col items-center"
       >
-        <Logo size={84} className="drop-shadow-[0_24px_60px_rgba(124,92,255,0.45)]" />
-        <div className="mt-5 font-display text-[20px] font-semibold tracking-[0.16em] text-white">
-          FAHIM DOWNLOAD
+        <Logo size={88} />
+        <div className="mt-5 font-display text-[22px] font-semibold tracking-[0.16em] text-[var(--text)]">
+          FDMX
         </div>
-        <div className="mt-1 text-[10px] font-semibold uppercase tracking-[0.42em] text-[#9d8cff]">
-          Manager
+        <div className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.34em] accent-text">
+          Fahim Download Manager
         </div>
-        <div className="mt-3 text-[9px] font-medium uppercase tracking-[0.3em] text-white/35">
+        <div className="mt-2.5 text-[9px] font-medium uppercase tracking-[0.28em] text-subtle">
           Developed by MH Fahim
         </div>
-        <div className="mt-8 h-[2px] w-[180px] overflow-hidden rounded-full bg-white/10">
+        <div className="splash-track mt-8 h-1 w-[188px] overflow-hidden rounded-full">
           <motion.div
-            className="h-full rounded-full bg-gradient-to-r from-[#7c5cff] via-[#a78bfa] to-[#22d3ee]"
+            className="splash-fill h-full rounded-full"
             initial={{ x: "-100%" }}
             animate={{ x: "100%" }}
             transition={{ duration: 1.15, repeat: Infinity, ease: "easeInOut" }}
           />
         </div>
-        <div className="mt-3 text-[9.5px] text-white/30">Starting local engine…</div>
+        <div className="mt-3 text-[9.5px] text-subtle">Starting local engine…</div>
       </motion.div>
     </motion.div>
   );
@@ -67,7 +64,7 @@ function Splash() {
 function BootError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center bg-[var(--bg)] px-8 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-rose-400/30 bg-rose-500/10 text-rose-300">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-danger-border bg-danger-soft text-danger">
         {isTauri() ? <AlertTriangle size={24} /> : <WifiOff size={24} />}
       </div>
       <h1 className="mt-4 font-display text-[16px] font-semibold text-[var(--text)]">
@@ -78,7 +75,7 @@ function BootError({ message, onRetry }: { message: string; onRetry: () => void 
           ? "FDMX could not connect to its local engine. This is usually temporary — try again."
           : "You are viewing the interface outside the desktop shell. Run the Tauri app to use the download engine."}
       </p>
-      <pre className="mt-3 max-h-32 max-w-lg overflow-auto rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-left text-[10px] text-subtle">
+      <pre className="mt-3 max-h-32 max-w-lg overflow-auto rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] px-3 py-2 text-left text-[10px] text-subtle shadow-[var(--shadow-inset)]">
         {message}
       </pre>
       <button className="btn btn-primary mt-4" onClick={onRetry}>
@@ -102,7 +99,6 @@ export default function App() {
     setAddOpen,
     setPage,
     openMedia,
-    openRename,
     toast,
     refreshInfo,
     refreshDownloads,
@@ -123,7 +119,6 @@ export default function App() {
       setAddOpen: s.setAddOpen,
       setPage: s.setPage,
       openMedia: s.openMedia,
-      openRename: s.openRename,
       toast: s.toast,
       refreshInfo: s.refreshInfo,
       refreshDownloads: s.refreshDownloads,
@@ -159,14 +154,7 @@ export default function App() {
         listen<ProgressBatch>(events.progress, (e) => applyProgress(e.payload)),
         listen<Download>(events.changed, (e) => applyDownload(e.payload)),
         listen<{ id: string }>(events.removed, (e) => removeDownload(e.payload.id)),
-        listen<DetectedMedia>(events.media, (e) => {
-          applyDetected(e.payload);
-          toast(
-            "Media detected",
-            e.payload.title || e.payload.url.slice(0, 60),
-            "info",
-          );
-        }),
+        listen<DetectedMedia>(events.media, (e) => applyDetected(e.payload)),
         listen<{ url: string }>(events.mediaRemoved, (e) => dropDetected(e.payload.url)),
         listen<{ title: string; body: string }>(events.notification, (e) =>
           toast(e.payload.title, e.payload.body, "info"),
@@ -176,10 +164,6 @@ export default function App() {
           setAddOpen(true, e.payload?.url);
         }),
         listen<MediaRequest>(events.chooseQuality, (e) => openMedia(e.payload)),
-        listen<RenameRequest>(events.renameDownload, (e) => {
-          setPage("overview");
-          openRename(e.payload);
-        }),
         listen(events.trayOpen, () => setPage("overview")),
       ]);
       if (disposed) {
@@ -193,7 +177,7 @@ export default function App() {
       disposed = true;
       unlisteners.forEach((un) => un());
     };
-  }, [ready, applyProgress, applyDownload, removeDownload, applyDetected, dropDetected, setAddOpen, setPage, openMedia, openRename, toast]);
+  }, [ready, applyProgress, applyDownload, removeDownload, applyDetected, dropDetected, setAddOpen, setPage, openMedia, toast]);
 
   useEffect(() => {
     if (!ready) return;
@@ -337,7 +321,6 @@ export default function App() {
       </div>
       <AddDownloadModal />
       <MediaQualityModal />
-      <RenameDownloadModal />
       <MissingToolsModal />
       <AnimatePresence>
         {clipboardLink && (
@@ -345,9 +328,9 @@ export default function App() {
             initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}
-            className="fixed bottom-4 left-[250px] z-40 flex max-w-[480px] items-center gap-2.5 rounded-xl border border-[rgb(var(--accent)/0.35)] bg-[var(--panel-solid)] px-3 py-2.5 shadow-2xl"
+            className="clipboard-toast panel-strong fixed bottom-4 left-[252px] z-40 flex max-w-[480px] items-center gap-2.5 rounded-2xl px-3.5 py-3"
           >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[rgb(var(--accent)/0.14)] text-[rgb(var(--accent))]">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-primary-border bg-primary-soft text-primary-strong">
               <ClipboardPaste size={15} />
             </div>
             <div className="min-w-0 flex-1">

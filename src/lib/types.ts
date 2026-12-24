@@ -229,7 +229,6 @@ export interface Settings {
   accent: string;
   language: string;
   downloadDir: string;
-  askDownloadDir: boolean;
   askVideoQuality: boolean;
   clipboardMonitor: boolean;
   autoUpdateCheck: boolean;

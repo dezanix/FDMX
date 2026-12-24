@@ -74,18 +74,17 @@ export function AboutPage() {
         description="A free, fast, local-first download manager built for Windows."
       />
 
-      <div className="panel relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(900px_300px_at_15%_-20%,rgb(var(--accent)/0.22),transparent_65%)]" />
-        <div className="relative flex flex-col gap-5 p-6 md:flex-row md:items-center">
+      <div className="panel overflow-hidden">
+        <div className="flex flex-col gap-5 bg-[var(--surface)] p-6 md:flex-row md:items-center">
           <div className="shrink-0">
-            <Logo size={74} className="drop-shadow-[0_18px_40px_rgba(0,0,0,0.5)]" />
+            <Logo size={76} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-[22px] font-semibold tracking-tight text-[var(--text)]">
                 FAHIM DOWNLOAD MANAGER
               </h2>
-              <span className="chip border-[rgb(var(--accent)/0.3)] bg-[rgb(var(--accent)/0.1)] px-2 py-0.5 accent-text">
+              <span className="chip border-primary-border bg-primary-soft px-2 py-0.5 text-primary-strong">
                 v{info?.version ?? "1.0.0"}
               </span>
             </div>
@@ -109,7 +108,7 @@ export function AboutPage() {
               ))}
             </div>
           </div>
-          <div className="shrink-0 rounded-2xl border border-[rgb(var(--accent)/0.35)] bg-[rgb(var(--accent)/0.08)] px-5 py-4 text-center">
+          <div className="shrink-0 rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] px-5 py-4 text-center shadow-[var(--shadow-inset)]">
             <div className="text-[9.5px] font-semibold uppercase tracking-[0.22em] text-subtle">Developed by</div>
             <div className="mt-1 font-display text-[26px] font-bold leading-none tracking-[0.08em] accent-text">
               FAHIM
@@ -125,7 +124,7 @@ export function AboutPage() {
             { label: "FFmpeg", value: info?.ffmpegAvailable ? "available" : "optional" },
             { label: "yt-dlp", value: info?.ytdlpAvailable ? "available" : "optional" },
           ].map((s) => (
-            <div key={s.label} className="bg-[var(--panel)] px-4 py-3">
+            <div key={s.label} className="bg-[var(--surface)] px-4 py-3">
               <div className="font-display text-[17px] font-semibold text-[var(--text)] tabular">{s.value}</div>
               <div className="text-[9.5px] uppercase tracking-[0.12em] text-subtle">{s.label}</div>
             </div>
@@ -141,8 +140,8 @@ export function AboutPage() {
           </div>
           <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {FEATURES.map((f) => (
-              <div key={f.title} className="flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-2.5">
-                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-[rgb(var(--accent)/0.12)] accent-text">
+              <div key={f.title} className="flex items-start gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] p-3 transition-colors hover:border-[var(--border-strong)]">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-primary-border bg-primary-soft text-primary-strong">
                   {f.icon}
                 </span>
                 <div>
@@ -201,7 +200,7 @@ export function AboutPage() {
               className="btn h-7 px-2.5 text-[10.5px]"
               onClick={() => void diagnostics()}
             >
-              {copied ? <CheckCircle2 size={12} className="text-emerald-300" /> : <Clipboard size={12} />}
+              {copied ? <CheckCircle2 size={12} className="text-success" /> : <Clipboard size={12} />}
               {copied ? "Copied" : "Copy diagnostics"}
             </button>
             <button
@@ -223,8 +222,7 @@ export function AboutPage() {
           </div>
         </div>
 
-        <div className="panel relative overflow-hidden p-4">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(500px_200px_at_90%_110%,rgb(var(--accent)/0.14),transparent_60%)]" />
+        <div className="panel p-4">
           <div className="relative">
             <div className="flex items-center gap-2">
               <HeartHandshake size={14} className="accent-text" />
@@ -234,7 +232,7 @@ export function AboutPage() {
               Built with Rust, Tauri, React, Tailwind CSS, rusqlite, and reqwest. FFmpeg and yt-dlp are optional runtime-detected tools.
               Interface typefaces: Inter and Space Grotesk. Icons: Lucide.
             </p>
-            <div className="mt-3 rounded-xl border border-[rgb(var(--accent)/0.3)] bg-[rgb(var(--accent)/0.07)] px-3 py-2.5">
+            <div className="mt-3 rounded-2xl border border-primary-border bg-primary-soft px-3.5 py-3">
               <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-subtle">
                 Designed &amp; developed by
               </div>
@@ -242,7 +240,7 @@ export function AboutPage() {
               <div className="mt-0.5 text-[9.5px] text-subtle">FAHIM DOWNLOAD MANAGER · FDMX</div>
             </div>
             <div className="mt-3 flex items-center gap-1.5 text-[9px] text-subtle">
-              <span className={`h-1.5 w-1.5 rounded-full ${info?.ffmpegAvailable && info?.ytdlpAvailable ? "bg-emerald-400" : "bg-amber-400"}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${info?.ffmpegAvailable && info?.ytdlpAvailable ? "bg-success" : "bg-warning"}`} />
               {info?.ffmpegAvailable && info?.ytdlpAvailable
                 ? "FFmpeg and yt-dlp detected"
                 : "Install FFmpeg and yt-dlp in Settings → Media"}

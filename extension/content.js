@@ -1,24 +1,133 @@
-// FDMX page scanner. Collects media elements and resource timing entries.
 (() => {
   if (window.__fdmxContentLoaded) return;
   window.__fdmxContentLoaded = true;
 
   const STREAM_RE = /\.(m3u8|mpd)(\?|#|$)/i;
   const AUDIO_RE = /\.(mp3|m4a|aac|flac|ogg|opus|wav)(\?|#|$)/i;
-  const FILE_EXT_RE = /\.[a-z0-9][a-z0-9+_]{0,15}$/i;
-  const PAGE_EXT_RE = /\.(html?|xhtml|shtml|php\d?|aspx?|jsp|cgi)$/i;
-  let takeoverEnabled = true;
-  try {
-    chrome.storage.local.get({ takeoverDownloads: true }, (value) => {
-      takeoverEnabled = value.takeoverDownloads !== false;
-    });
-    chrome.storage.onChanged.addListener((changes) => {
-      if (changes.takeoverDownloads) {
-        takeoverEnabled = changes.takeoverDownloads.newValue !== false;
+  const DOWNLOAD_EXTENSIONS = new Set([
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst",
+    "exe", "msi", "msix", "appx", "apk", "ipa", "dmg", "pkg", "deb", "rpm", "appimage",
+    "iso", "img", "vhd", "vhdx", "bin",
+    "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "3gp", "ogv",
+    "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "wma", "aiff",
+    "m3u8", "mpd", "torrent",
+  ]);
+  const knownBlobs = new Set();
+  const blobInfo = new Map();
+  const pendingBlobRequests = new Map();
+  let hookReady = false;
+  let requestSeq = 0;
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.source !== "fdmx-blob-hook") return;
+    if (data.type === "hook-ready") {
+      hookReady = true;
+    } else if (data.type === "created" && data.url) {
+      hookReady = true;
+      knownBlobs.add(data.url);
+      blobInfo.set(data.url, { mime: data.mime || "", size: data.size || 0 });
+    } else if (data.type === "released" && data.url) {
+      knownBlobs.delete(data.url);
+      blobInfo.delete(data.url);
+    } else if (data.type === "blob" && data.requestId) {
+      const resolve = pendingBlobRequests.get(data.requestId);
+      if (resolve) {
+        pendingBlobRequests.delete(data.requestId);
+        resolve(data.blob || null);
+      }
+    }
+  });
+
+  function pingHook() {
+    try {
+      window.postMessage({ source: "fdmx-content", type: "hook-ping" }, "*");
+    } catch {
+      // ignore
+    }
+  }
+  pingHook();
+  setTimeout(pingHook, 250);
+  setTimeout(pingHook, 1000);
+
+  function requestBlobFromHook(url, timeout = 1500) {
+    if (!hookReady && !knownBlobs.has(url)) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const requestId = `fdmx-${Date.now()}-${++requestSeq}`;
+      const timer = setTimeout(() => {
+        pendingBlobRequests.delete(requestId);
+        resolve(null);
+      }, timeout);
+      pendingBlobRequests.set(requestId, (blob) => {
+        clearTimeout(timer);
+        resolve(blob);
+      });
+      try {
+        window.postMessage({ source: "fdmx-content", type: "get-blob", url, requestId }, "*");
+      } catch {
+        clearTimeout(timer);
+        pendingBlobRequests.delete(requestId);
+        resolve(null);
       }
     });
-  } catch {
-    // storage is unavailable in some sandboxed frames
+  }
+
+  function releaseBlob(url) {
+    knownBlobs.delete(url);
+    blobInfo.delete(url);
+    try {
+      window.postMessage({ source: "fdmx-content", type: "release", url }, "*");
+    } catch {
+      // ignore
+    }
+  }
+
+  async function readBlobForUpload(url) {
+    if (url.startsWith("blob:")) {
+      const cached = await requestBlobFromHook(url);
+      if (cached) return cached;
+    }
+    const response = await fetch(url, { credentials: "include" });
+    if (!response.ok) throw new Error(`could not read the browser file (${response.status})`);
+    return await response.blob();
+  }
+
+  async function relayBlob(message) {
+    const keepalive = setInterval(() => {
+      try {
+        chrome.runtime.sendMessage({ type: "fdmx:keepalive" }, () => void chrome.runtime.lastError);
+      } catch {
+        // ignore
+      }
+    }, 15000);
+    try {
+      const blob = await readBlobForUpload(message.url);
+      const mime = blob.type || message.mime || "application/octet-stream";
+      let response;
+      try {
+        response = await fetch(message.uploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": mime },
+          body: blob,
+        });
+      } catch (e) {
+        throw new Error(`could not reach FDMX: ${e}`);
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || `FDMX rejected the file (${response.status})`);
+      }
+      releaseBlob(message.url);
+      return {
+        ok: true,
+        id: data.id,
+        filename: data.filename,
+        totalBytes: data.totalBytes,
+      };
+    } finally {
+      clearInterval(keepalive);
+    }
   }
 
   function absolute(url) {
@@ -102,8 +211,6 @@
       const url = meta.getAttribute("content");
       if (url) add(url, { title: document.title });
     }
-
-    // Prefer streams when both a thumbnail and a stream point at the page.
     return Array.from(found.values());
   }
 
@@ -125,6 +232,33 @@
       sendResponse({ media: collect() });
       return false;
     }
+    if (message?.type === "fdmx:relay-blob") {
+      const url = message.url || "";
+      const isTop = window === window.top;
+      if (url.startsWith("blob:")) {
+        const known = knownBlobs.has(url);
+        if (!isTop && hookReady && !known) return false;
+        if (!hookReady && !isTop) return false;
+        const run = () =>
+          relayBlob(message)
+            .then(sendResponse)
+            .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+        if (hookReady && !known && isTop) {
+          setTimeout(run, 800);
+        } else {
+          run();
+        }
+        return true;
+      }
+      if (url.startsWith("data:")) {
+        if (!isTop) return false;
+        relayBlob(message)
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+        return true;
+      }
+      return false;
+    }
     return undefined;
   });
 
@@ -132,56 +266,81 @@
     const explicit = (anchor.getAttribute("download") || "").trim();
     if (explicit) return explicit;
     try {
-      const name = decodeURIComponent(new URL(href).pathname.split("/").pop() || "");
-      return FILE_EXT_RE.test(name) ? name : "";
+      return decodeURIComponent(new URL(href).pathname.split("/").pop() || "");
     } catch {
       return "";
+    }
+  }
+
+  function hasDownloadableExtension(href) {
+    try {
+      const url = new URL(href);
+      if (!/^https?:$/i.test(url.protocol)) return false;
+      if (/\/(?:releases\/tag|releases\/latest|tag)\/[^/]+\/?$/i.test(url.pathname)) return false;
+      if (/\/releases\/latest\/?$/i.test(url.pathname)) return false;
+      const last = url.pathname.split("/").filter(Boolean).pop() || "";
+      const match = /\.([a-z0-9][a-z0-9+_-]{0,12})$/i.exec(last);
+      return Boolean(match && DOWNLOAD_EXTENSIONS.has(match[1].toLowerCase()));
+    } catch {
+      return false;
     }
   }
 
   function isDownloadAnchor(anchor, href) {
     if (anchor.hasAttribute("download")) return true;
     if (!/^https?:/i.test(href)) return false;
-    try {
-      const path = new URL(href).pathname;
-      return FILE_EXT_RE.test(path) && !PAGE_EXT_RE.test(path);
-    } catch {
-      return false;
-    }
+    return hasDownloadableExtension(href);
   }
 
-  document.addEventListener(
+  window.addEventListener(
     "click",
     (event) => {
-      if (event.button !== 0) return;
+      if (event.defaultPrevented || event.button !== 0) return;
       const anchor = event.target?.closest?.("a[href]");
       if (!anchor) return;
       const href = anchor.href;
       if (!href || href.startsWith("javascript:")) return;
+      if (href.startsWith("blob:") || href.startsWith("data:")) {
+        if (event.button === 0 && anchor.hasAttribute("download")) {
+          try {
+            chrome.runtime.sendMessage({
+              type: "fdmx:blob-hint",
+              url: href,
+              filename: (anchor.getAttribute("download") || "").trim(),
+            });
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
       const manual = event.altKey;
       if (!manual) {
-        if (!takeoverEnabled || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (!isDownloadAnchor(anchor, href)) return;
       }
-      if (href.startsWith("blob:") || href.startsWith("data:")) return;
       event.preventDefault();
       event.stopPropagation();
       try {
-        chrome.runtime.sendMessage({
-          type: "fdmx:download",
-          url: href,
-          referer: location.href,
-          title: anchor.textContent?.trim() || document.title,
-          filename: anchorFilename(anchor, href),
-        });
+        const info = blobInfo.get(href);
+        chrome.runtime.sendMessage(
+          {
+            type: "fdmx:download",
+            url: href,
+            referer: location.href,
+            title: anchor.textContent?.trim() || document.title,
+            filename: anchorFilename(anchor, href),
+            mime: info?.mime || "",
+          },
+          () => void chrome.runtime.lastError,
+        );
       } catch {
         // ignore
       }
     },
-    true,
+    false,
   );
 
-  // Re-scan when navigating single-page apps or adding videos.
   let timer = null;
   const observer = new MutationObserver(() => {
     if (timer) return;
@@ -195,7 +354,4 @@
   } catch {
     // documentElement may not exist at document_start
   }
-
 })();
-
-

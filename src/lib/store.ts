@@ -2,7 +2,6 @@ import { create } from "zustand";
 import { api } from "./api";
 import type {
   ActiveProgress,
-  AddDownloadRequest,
   Category,
   DetectedMedia,
   Download,
@@ -42,10 +41,6 @@ export interface Toast {
   tone: "info" | "success" | "error";
 }
 
-export interface RenameRequest {
-  request: AddDownloadRequest;
-  filename: string;
-}
 
 interface AppState {
   ready: boolean;
@@ -67,7 +62,6 @@ interface AppState {
   addOpen: boolean;
   addPrefill: string;
   mediaRequest: MediaRequest | null;
-  renameRequest: RenameRequest | null;
   toasts: Toast[];
   search: string;
   sort: "date" | "name" | "size" | "status";
@@ -79,8 +73,6 @@ interface AppState {
   setAddOpen: (open: boolean, prefill?: string) => void;
   openMedia: (req: MediaRequest) => void;
   closeMedia: () => void;
-  openRename: (req: RenameRequest) => void;
-  closeRename: () => void;
   refreshInfo: () => Promise<void>;
   refreshTools: () => Promise<ToolsStatus>;
   setToolsOpen: (open: boolean) => void;
@@ -121,7 +113,6 @@ export const useApp = create<AppState>((set, get) => ({
   addOpen: false,
   addPrefill: "",
   mediaRequest: null,
-  renameRequest: null,
   toasts: [],
   search: "",
   sort: "date",
@@ -166,8 +157,7 @@ export const useApp = create<AppState>((set, get) => ({
   setAddOpen: (addOpen, prefill = "") => set({ addOpen, addPrefill: prefill }),
   openMedia: (mediaRequest) => set({ mediaRequest }),
   closeMedia: () => set({ mediaRequest: null }),
-  openRename: (renameRequest) => set({ renameRequest }),
-  closeRename: () => set({ renameRequest: null }),
+
 
   refreshInfo: async () => {
     try {
@@ -292,34 +282,107 @@ export const useApp = create<AppState>((set, get) => ({
   dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
 }));
 
-export function applyTheme(settings: Settings | null) {
-  if (!settings) return;
-  const root = document.documentElement;
-  const theme = settings.theme === "system"
-    ? window.matchMedia("(prefers-color-scheme: light)").matches
-      ? "light"
-      : "dark"
-    : settings.theme;
-  root.dataset.theme = theme;
-  if (settings.accent) {
-    const rgb = hexToRgb(settings.accent);
-    if (rgb) {
-      root.style.setProperty("--accent", rgb);
-      root.style.setProperty(
-        "--accent-soft",
-        `${Math.round(Number(rgb.split(" ")[0]) * 0.55 + 40)} ${Math.round(
-          Number(rgb.split(" ")[1]) * 0.55 + 38,
-        )} ${Math.round(Number(rgb.split(" ")[2]) * 0.55 + 46)}`,
-      );
-    }
-  }
-}
+const DEFAULT_ACCENT = "#9becce";
+const LEGACY_DEFAULT_ACCENT = "#7c5cff";
+const ACCENT_VARIABLES = [
+  "--primary",
+  "--primary-rgb",
+  "--primary-hover",
+  "--primary-strong",
+  "--primary-soft",
+  "--primary-border",
+  "--focus-ring",
+  "--accent",
+  "--accent-soft",
+];
 
-export function hexToRgb(hex: string): string | null {
+let systemThemeQuery: MediaQueryList | null = null;
+
+function parseHex(hex: string): { r: number; g: number; b: number } | null {
   const clean = hex.replace("#", "").trim();
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
   const n = parseInt(clean, 16);
-  return `${(n >> 16) & 255} ${(n >> 8) & 255} ${n & 255}`;
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
 }
 
+function hex(value: { r: number; g: number; b: number }): string {
+  const part = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  return `#${part(value.r)}${part(value.g)}${part(value.b)}`;
+}
 
+function mix(value: { r: number; g: number; b: number }, target: { r: number; g: number; b: number }, amount: number) {
+  return {
+    r: value.r * (1 - amount) + target.r * amount,
+    g: value.g * (1 - amount) + target.g * amount,
+    b: value.b * (1 - amount) + target.b * amount,
+  };
+}
+
+function triplet(value: { r: number; g: number; b: number }): string {
+  return `${Math.round(value.r)} ${Math.round(value.g)} ${Math.round(value.b)}`;
+}
+
+function bindSystemTheme() {
+  if (typeof window === "undefined" || systemThemeQuery) return;
+  systemThemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+  const sync = () => {
+    const current = useApp.getState().settings;
+    if (current?.theme === "system") applyTheme(current);
+  };
+  if (systemThemeQuery.addEventListener) systemThemeQuery.addEventListener("change", sync);
+  else systemThemeQuery.addListener(sync);
+}
+
+function applyAccent(accent: string | null | undefined, theme: "light" | "dark") {
+  const root = document.documentElement;
+  const normalized = accent?.trim().toLowerCase();
+  if (!normalized || normalized === LEGACY_DEFAULT_ACCENT) {
+    ACCENT_VARIABLES.forEach((name) => root.style.removeProperty(name));
+    return;
+  }
+  const parsed = parseHex(normalized);
+  if (!parsed) {
+    ACCENT_VARIABLES.forEach((name) => root.style.removeProperty(name));
+    return;
+  }
+  const white = { r: 255, g: 255, b: 255 };
+  const darkBg = { r: 23, g: 27, b: 25 };
+  const hover = theme === "dark" ? mix(parsed, white, 0.14) : mix(parsed, { r: 0, g: 0, b: 0 }, 0.07);
+  const strong = theme === "dark" ? mix(parsed, white, 0.18) : mix(parsed, { r: 0, g: 0, b: 0 }, 0.22);
+  const soft = theme === "dark" ? mix(parsed, darkBg, 0.84) : mix(parsed, white, 0.78);
+  const border = theme === "dark" ? mix(parsed, darkBg, 0.68) : mix(parsed, white, 0.52);
+
+  root.style.setProperty("--primary", hex(parsed));
+  root.style.setProperty("--primary-rgb", triplet(parsed));
+  root.style.setProperty("--primary-hover", hex(hover));
+  root.style.setProperty("--primary-strong", hex(strong));
+  root.style.setProperty("--primary-soft", hex(soft));
+  root.style.setProperty("--primary-border", hex(border));
+  root.style.setProperty("--focus-ring", normalized);
+  root.style.setProperty("--accent", triplet(parsed));
+  root.style.setProperty("--accent-soft", triplet(soft));
+}
+
+export function applyTheme(settings: Settings | null) {
+  if (!settings || typeof document === "undefined") return;
+  bindSystemTheme();
+  const root = document.documentElement;
+  const preference = settings.theme === "light" || settings.theme === "dark" ? settings.theme : "system";
+  const dark = preference === "dark" || (preference === "system" && !!systemThemeQuery?.matches);
+  const theme: "light" | "dark" = dark ? "dark" : "light";
+  root.dataset.theme = theme;
+  root.style.colorScheme = theme;
+  try {
+    localStorage.setItem("fdmx-theme", preference);
+  } catch {
+    // Storage can be unavailable in restricted webviews; the theme still applies.
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "dark" ? "#171B19" : "#F2F1EC");
+  applyAccent(settings.accent?.toLowerCase() === DEFAULT_ACCENT ? null : settings.accent, theme);
+}
+
+export function hexToRgb(value: string): string | null {
+  const parsed = parseHex(value);
+  return parsed ? triplet(parsed) : null;
+}

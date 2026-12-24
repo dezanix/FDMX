@@ -181,37 +181,150 @@ fn unregister() -> Result<Value, String> {
 }
 
 #[cfg(windows)]
-fn forward_to_app(message: &Value) -> Value {
+fn should_autolaunch(kind: &str) -> bool {
+    matches!(
+        kind,
+        "open_app"
+            | "open"
+            | "add_download"
+            | "download"
+            | "add_site"
+            | "add_page"
+            | "probe_media"
+            | "probe"
+            | "add_media"
+            | "add_media_download"
+            | "begin_upload"
+            | "add_urls"
+    )
+}
+
+#[cfg(windows)]
+fn launch_desktop(kind: &str) {
+    use std::os::windows::process::CommandExt;
+    use std::time::{Duration, SystemTime};
+    let Ok(current) = std::env::current_exe() else {
+        return;
+    };
+    let Some(dir) = current.parent() else {
+        return;
+    };
+    let exe = dir.join("fdmx-desktop.exe");
+    if !exe.is_file() {
+        return;
+    }
+    let lock_dir = app_data_dir();
+    let _ = std::fs::create_dir_all(&lock_dir);
+    let lock_path = lock_dir.join("desktop-launch.lock");
+    if let Ok(meta) = std::fs::metadata(&lock_path) {
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .unwrap_or(Duration::from_secs(3600));
+        if age < Duration::from_secs(10) {
+            return;
+        }
+        let _ = std::fs::remove_file(&lock_path);
+    }
     match std::fs::OpenOptions::new()
-        .read(true)
         .write(true)
-        .open(PIPE_PATH)
+        .create_new(true)
+        .open(&lock_path)
     {
-        Ok(mut file) => {
-            let line = format!("{}\n", message);
-            if file.write_all(line.as_bytes()).is_err() {
-                return json!({ "ok": false, "appRunning": false, "error": "could not write to FDMX" });
-            }
-            let mut reader = std::io::BufReader::new(file);
-            let mut response = String::new();
-            match std::io::BufRead::read_line(&mut reader, &mut response) {
-                Ok(0) => {
-                    json!({ "ok": false, "appRunning": false, "error": "FDMX closed the connection" })
+        Ok(_) => {}
+        Err(_) => return,
+    }
+    let mut cmd = std::process::Command::new(&exe);
+    if kind != "open_app" {
+        cmd.arg("--autostart");
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd.creation_flags(0x0800_0000 | 0x0100_0000 | 0x0000_0200);
+    let mut spawned = cmd.spawn();
+    if spawned.is_err() {
+        let mut fallback = std::process::Command::new(&exe);
+        if kind != "open_app" {
+            fallback.arg("--autostart");
+        }
+        fallback
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        fallback.creation_flags(0x0800_0000 | 0x0000_0200);
+        spawned = fallback.spawn();
+    }
+    if spawned.is_err() {
+        let _ = std::fs::remove_file(&lock_path);
+    }
+}
+
+#[cfg(windows)]
+fn try_pipe(message: &Value) -> Option<Value> {
+    for attempt in 0..5 {
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(PIPE_PATH)
+        {
+            Ok(mut file) => {
+                let line = format!("{}\n", message);
+                if file.write_all(line.as_bytes()).is_err() {
+                    return Some(json!({ "ok": false, "appRunning": false, "error": "could not write to FDMX" }));
                 }
-                Ok(_) => serde_json::from_str(&response).unwrap_or_else(
-                    |_| json!({ "ok": false, "error": "invalid response from FDMX" }),
-                ),
-                Err(e) => {
-                    json!({ "ok": false, "appRunning": false, "error": format!("pipe error: {e}") })
+                let mut reader = std::io::BufReader::new(file);
+                let mut response = String::new();
+                return Some(
+                    match std::io::BufRead::read_line(&mut reader, &mut response) {
+                        Ok(0) => json!({ "ok": false, "appRunning": false, "error": "FDMX closed the connection" }),
+                        Ok(_) => serde_json::from_str(&response).unwrap_or_else(
+                            |_| json!({ "ok": false, "error": "invalid response from FDMX" }),
+                        ),
+                        Err(e) => json!({ "ok": false, "appRunning": false, "error": format!("pipe error: {e}") }),
+                    },
+                );
+            }
+            Err(_) => {
+                if attempt < 4 {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
                 }
             }
         }
-        Err(_) => json!({
+    }
+    None
+}
+
+#[cfg(windows)]
+fn forward_to_app(message: &Value) -> Value {
+    if let Some(response) = try_pipe(message) {
+        return response;
+    }
+    let kind = message["type"].as_str().unwrap_or("");
+    if !should_autolaunch(kind) {
+        return json!({
             "ok": false,
             "appRunning": false,
             "error": "FAHIM Download Manager is not running"
-        }),
+        });
     }
+    launch_desktop(kind);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    loop {
+        if let Some(response) = try_pipe(message) {
+            return response;
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    json!({
+        "ok": false,
+        "appRunning": false,
+        "error": "FAHIM Download Manager could not be started"
+    })
 }
 
 #[cfg(not(windows))]

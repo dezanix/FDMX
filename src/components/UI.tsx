@@ -44,11 +44,11 @@ export function StatCard({
   onClick?: () => void;
 }) {
   const tones: Record<string, string> = {
-    accent: "text-[rgb(var(--accent))] bg-[rgb(var(--accent)/0.12)] border-[rgb(var(--accent)/0.2)]",
-    sky: "text-sky-300 bg-sky-400/10 border-sky-400/20",
-    emerald: "text-emerald-300 bg-emerald-400/10 border-emerald-400/20",
-    amber: "text-amber-300 bg-amber-400/10 border-amber-400/20",
-    rose: "text-rose-300 bg-rose-400/10 border-rose-400/20",
+    accent: "tone-accent",
+    sky: "text-info bg-info-soft border-info-border",
+    emerald: "text-success bg-success-soft border-success-border",
+    amber: "text-warning bg-warning-soft border-warning-border",
+    rose: "text-danger bg-danger-soft border-danger-border",
   };
   const Tag = onClick ? "button" : "div";
   return (
@@ -57,14 +57,14 @@ export function StatCard({
       className={`panel panel-hover relative overflow-hidden p-4 text-left ${onClick ? "cursor-pointer" : ""}`}
     >
       <div className="flex items-start justify-between">
-        <div className={`flex h-9 w-9 items-center justify-center rounded-xl border ${tones[tone]}`}>
+        <div className={`flex h-10 w-10 items-center justify-center rounded-2xl border ${tones[tone]}`}>
           {icon}
         </div>
       </div>
-      <div className="mt-3 stat-num font-display text-[22px] font-semibold leading-none text-[var(--text)]">
+      <div className="mt-4 stat-num font-display text-[26px] font-semibold leading-none text-[var(--text)]">
         {value}
       </div>
-      <div className="mt-1.5 flex items-center gap-1.5">
+      <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className="text-[11px] font-medium text-muted">{label}</span>
         {sub && <span className="text-[10px] text-subtle">· {sub}</span>}
       </div>
@@ -142,7 +142,7 @@ export function SpeedGraph({
           <span className="text-[11px] font-medium text-subtle">{displayUnit}</span>
         </div>
         <div className="mt-1 flex items-center gap-1.5 text-[10px] font-medium text-subtle">
-          <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-emerald-400" : "bg-slate-500"}`} />
+          <span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-success" : "bg-[var(--subtle)]"}`} />
           {live ? "Live throughput" : "Idle"} · peak {(peak / 1024 / 1024).toFixed(1)} MB/s
         </div>
       </div>
@@ -202,7 +202,7 @@ export function Modal({
           >
             <div className="flex items-start gap-3 border-b border-[var(--border)] px-5 py-4">
               {icon && (
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[rgb(var(--accent)/0.25)] bg-[rgb(var(--accent)/0.12)] text-[rgb(var(--accent))]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-primary-border bg-primary-soft text-primary-strong">
                   {icon}
                 </div>
               )}
@@ -216,7 +216,7 @@ export function Modal({
             </div>
             <div className="max-h-[68vh] overflow-y-auto px-5 py-4">{children}</div>
             {footer && (
-              <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--panel)] px-5 py-3">
+              <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] bg-[var(--surface)] px-5 py-3.5">
                 {footer}
               </div>
             )}
@@ -245,12 +245,12 @@ export function Toggle({
       onClick={() => onChange(!checked)}
       className={`relative h-[22px] w-[38px] shrink-0 rounded-full border transition-colors ${
         checked
-          ? "border-[rgb(var(--accent)/0.6)] bg-[rgb(var(--accent))]"
-          : "border-[var(--border-strong)] bg-white/10"
+          ? "border-transparent bg-primary shadow-[var(--shadow-primary)]"
+          : "border-[var(--border)] bg-[var(--surface-deep)] shadow-[var(--shadow-inset)]"
       } ${disabled ? "opacity-40" : ""}`}
     >
       <span
-        className={`absolute top-[2px] h-[16px] w-[16px] rounded-full bg-white shadow transition-all ${
+        className={`absolute top-[2px] h-[16px] w-[16px] rounded-full bg-[var(--surface-elevated)] shadow-[var(--shadow-soft)] transition-all ${
           checked ? "left-[18px]" : "left-[2px]"
         }`}
       />
@@ -271,7 +271,7 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--panel)] text-muted">
+      <div className="flex h-16 w-16 items-center justify-center rounded-[22px] border border-[var(--border)] bg-[var(--surface-elevated)] text-primary-strong shadow-[var(--shadow-raised)]">
         {icon}
       </div>
       <h3 className="mt-4 font-display text-[14px] font-semibold text-[var(--text)]">{title}</h3>
@@ -301,10 +301,10 @@ export function PageHeader({
           {eyebrow && (
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.2em] accent-text">{eyebrow}</div>
           )}
-          <h1 className="font-display text-[24px] font-semibold leading-tight tracking-[-0.01em] text-[var(--text)]">
+          <h1 className="font-display text-[28px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text)]">
             {title}
           </h1>
-          {description && <p className="mt-1 max-w-2xl text-[12.5px] text-muted">{description}</p>}
+          {description && <p className="mt-1.5 max-w-2xl text-[12.5px] leading-relaxed text-muted">{description}</p>}
         </div>
         {actions && <div className="flex items-center gap-2">{actions}</div>}
       </div>
@@ -323,14 +323,14 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="inline-flex items-center gap-0.5 rounded-xl border border-[var(--border)] bg-[var(--panel)] p-1">
+    <div className="inline-flex items-center gap-1 rounded-[14px] border border-[var(--border)] bg-[var(--surface-deep)] p-1 shadow-[var(--shadow-inset)]">
       {options.map((opt) => (
         <button
           key={opt.value}
           onClick={() => onChange(opt.value)}
           className={`rounded-lg px-3 py-1.5 text-[11.5px] font-medium transition-all ${
             value === opt.value
-              ? "bg-[rgb(var(--accent)/0.18)] text-[var(--text)] shadow-sm"
+              ? "bg-[var(--surface-elevated)] text-[var(--text)] shadow-[var(--shadow-soft)]"
               : "text-muted hover:text-[var(--text)]"
           }`}
         >
@@ -347,9 +347,9 @@ export function Toasts() {
     useShallow((s) => ({ toasts: s.toasts, dismissToast: s.dismissToast })),
   );
   const toneIcon = {
-    info: <Info size={15} className="text-sky-300" />,
-    success: <CheckCircle2 size={15} className="text-emerald-300" />,
-    error: <AlertCircle size={15} className="text-rose-300" />,
+    info: <Info size={15} className="text-info" />,
+    success: <CheckCircle2 size={15} className="text-success" />,
+    error: <AlertCircle size={15} className="text-danger" />,
   };
   return (
     <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[320px] flex-col gap-2">

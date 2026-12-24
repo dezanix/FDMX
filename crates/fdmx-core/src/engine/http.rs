@@ -17,6 +17,9 @@ pub struct RequestContext {
     pub username: Option<String>,
     pub password: Option<String>,
     pub referer: Option<String>,
+    pub method: Option<String>,
+    pub body: Option<String>,
+    pub content_type: Option<String>,
 }
 
 impl RequestContext {
@@ -47,6 +50,18 @@ impl RequestContext {
             .and_then(|m| m.get("referer"))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
+        let method = meta
+            .and_then(|m| m.get("method"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let body = meta
+            .and_then(|m| m.get("postBodyEnc"))
+            .and_then(|v| v.as_str())
+            .and_then(crate::secret::unprotect);
+        let content_type = meta
+            .and_then(|m| m.get("contentType"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         Self {
             headers,
             cookies,
@@ -54,6 +69,9 @@ impl RequestContext {
             username,
             password,
             referer,
+            method,
+            body,
+            content_type,
         }
     }
 }
@@ -117,6 +135,19 @@ pub fn request(
     default_ua: &str,
 ) -> reqwest::RequestBuilder {
     apply_ctx(client.get(url), ctx, default_ua)
+}
+
+pub fn send_post(
+    client: &Client,
+    url: &str,
+    ctx: &RequestContext,
+    default_ua: &str,
+) -> reqwest::RequestBuilder {
+    let mut req = apply_ctx(client.post(url), ctx, default_ua);
+    if let Some(content_type) = &ctx.content_type {
+        req = req.header(CONTENT_TYPE, content_type.as_str());
+    }
+    req.body(ctx.body.clone().unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default)]

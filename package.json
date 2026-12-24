@@ -1,7 +1,7 @@
 {
   "name": "fdmx",
   "private": true,
-  "version": "1.3.0",
+  "version": "1.4.1",
   "description": "FAHIM Download Manager - a premium, lightweight download manager",
   "type": "module",
   "scripts": {

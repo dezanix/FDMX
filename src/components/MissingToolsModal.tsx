@@ -82,8 +82,8 @@ export function MissingToolsModal() {
       }
     >
       <div className="space-y-3">
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-100">
-          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-300" />
+        <div className="flex items-start gap-2.5 rounded-xl border border-warning-border bg-warning-soft px-3 py-2.5 text-[11px] leading-relaxed text-warning">
+          <AlertTriangle size={15} className="mt-0.5 shrink-0 text-warning" />
           <span>
             Normal downloads work without these tools. Install the missing ones in PowerShell (winget is
             included with Windows App Installer), then click <strong>Check again</strong>. No app restart is needed.
@@ -91,15 +91,15 @@ export function MissingToolsModal() {
         </div>
 
         {missing.map((tool) => (
-          <div key={tool.name} className="rounded-xl border border-[var(--border)] bg-[var(--panel)] p-3">
+          <div key={tool.name} className="rounded-2xl border border-[var(--border)] bg-[var(--surface-deep)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-[12px] font-semibold text-[var(--text)]">{tool.name}</div>
                 <div className="mt-0.5 text-[10.5px] text-subtle">{DESCRIPTIONS[tool.name] ?? "Optional media tool."}</div>
               </div>
-              <span className="chip border-amber-400/20 bg-amber-400/10 text-amber-300">missing</span>
+              <span className="chip border-warning-border bg-warning-soft text-warning">missing</span>
             </div>
-            <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5">
+            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 shadow-[var(--shadow-inset)]">
               <Terminal size={13} className="mt-0.5 shrink-0 text-subtle" />
               <code className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all font-mono text-[10px] leading-relaxed text-muted">
                 {tool.installCommand}
@@ -109,7 +109,7 @@ export function MissingToolsModal() {
                 onClick={() => void copy(tool)}
                 aria-label={`Copy ${tool.name} install command`}
               >
-                {copied === tool.name ? <Check size={12} className="text-emerald-300" /> : <Copy size={12} />}
+                {copied === tool.name ? <Check size={12} className="text-success" /> : <Copy size={12} />}
                 {copied === tool.name ? "Copied" : "Copy"}
               </button>
             </div>
@@ -120,7 +120,7 @@ export function MissingToolsModal() {
           <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-subtle">
             <span>Already detected:</span>
             {available.map((tool) => (
-              <span key={tool.name} className="chip border-emerald-400/20 bg-emerald-400/10 text-emerald-300">
+              <span key={tool.name} className="chip border-success-border bg-success-soft text-success">
                 <Check size={10} /> {tool.name} {tool.version ? `· ${tool.version}` : ""}
               </span>
             ))}

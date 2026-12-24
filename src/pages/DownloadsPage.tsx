@@ -284,7 +284,7 @@ export function DownloadsPage({ page }: { page: string }) {
           </div>
           <div className="flex items-center gap-2 text-[10px] text-subtle">
             {statusCounts.downloading > 0 && (
-              <span className="chip border-sky-400/20 bg-sky-400/10 py-0 text-sky-300">
+              <span className="chip border-info-border bg-info-soft py-0 text-info">
                 <ArrowDownToLine size={9} /> {statusCounts.downloading} active
               </span>
             )}
