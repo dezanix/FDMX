@@ -11,9 +11,13 @@ FDMX downloads files with multiple connections, captures video and audio streams
 
 ![FDMX overview](docs/screenshots/overview.png)
 
-| Downloads | Settings |
+| Active and recent downloads | Settings |
 | --- | --- |
-| ![Downloads](docs/screenshots/downloads.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Active and recent downloads](docs/screenshots/activity.png) | ![Settings](docs/screenshots/settings.png) |
+
+| Browser integration | History |
+| --- | --- |
+| ![Browser integration](docs/screenshots/browser-integration.png) | ![History](docs/screenshots/history.png) |
 
 ## Why FDMX?
 
