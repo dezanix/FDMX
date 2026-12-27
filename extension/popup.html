@@ -73,11 +73,22 @@
         </div>
         <p class="hint">Every website download is sent to FDMX automatically. If FDMX cannot be started, the download continues in your browser so nothing is lost.</p>
       </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <span>Download diagnostics</span>
+          <label class="switch">
+            <input id="diagnostics" type="checkbox" />
+            <span></span>
+          </label>
+        </div>
+        <p class="hint">Opt in to sanitized logs for troubleshooting. Cookies, auth headers, POST bodies and URL tokens are never recorded.</p>
+      </section>
     </main>
 
     <footer>
       <span>Local &amp; private · no accounts</span>
-      <span id="host-line" class="muted">com.fdmx.host · v1.4.1</span>
+      <span id="host-line" class="muted">com.fdmx.host · v1.4.2</span>
     </footer>
 
     <script src="popup.js"></script>

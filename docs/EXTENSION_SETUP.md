@@ -54,7 +54,7 @@ The title bar turns green when the host registration is detected.
 | Media not detected | Start playback first, then scan. Some sites use encrypted/DRM streams, which FDMX will honestly refuse. |
 | Video page saved as HTML | Install `yt-dlp` from the missing-tools popup and re-detect, then use the popup/right-click action so the URL is routed to yt-dlp. If it still fails, update yt-dlp or check FDMX history for the extractor error. |
 | Browser download did not move to FDMX | Reload the extension after updating it and check the native host registration. If FDMX is unavailable, or the page blocks loopback/blob capture, the browser download is intentionally kept. Check **Settings → About** / FDMX history for errors. |
-| Browser fallback is used for some POST/blob downloads | Multipart POST bodies are not replayed; pages with strict CSP/loopback restrictions can also fail capture. Reload the updated extension (v1.4.1+) and retry. |
+| Browser fallback is used for some POST/blob downloads | Multipart POST bodies are not replayed; pages with strict CSP/loopback restrictions can also fail capture. Reload the updated extension (v1.4.2+) and retry. |
 | Host path wrong after moving the app | Click Register again in Settings so manifests point at the current `fdmx-nmh.exe`. |
 
 ## Security notes

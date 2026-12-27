@@ -21,9 +21,9 @@ Open the latest release page: `https://github.com/dezanix/FDMX/releases/latest`
 
 | File | What it is | Use it when |
 | --- | --- | --- |
-| `FDMX-1.4.1-Windows.zip` | All-in-one ZIP: setup, both browser extensions, install guide, licenses | You want everything in one download |
-| `FDMX_1.4.1_x64-setup.exe` | Normal Windows installer (NSIS, per-user) | Recommended for most people |
-| `FDMX_1.4.1_x64_en-US.msi` | Windows Installer package | You prefer MSI or deploy with IT tools |
+| `FDMX-1.4.2-Windows.zip` | All-in-one ZIP: setup, both browser extensions, install guide, licenses | You want everything in one download |
+| `FDMX_1.4.2_x64-setup.exe` | Normal Windows installer (NSIS, per-user) | Recommended for most people |
+| `FDMX_1.4.2_x64_en-US.msi` | Windows Installer package | You prefer MSI or deploy with IT tools |
 | `FDMX-portable.zip` | Portable build, no installation | You want to run FDMX from a folder or USB drive |
 | `FDMX-extension-chrome.zip` | Browser extension for Chromium browsers | Chrome, Edge, Brave, Vivaldi, Opera |
 | `FDMX-extension-firefox.zip` | Browser extension for Firefox | Mozilla Firefox |
@@ -34,46 +34,46 @@ The all-in-one ZIP contains the EXE setup, ready-to-load `extensions\chrome` and
 
 ## Install from the all-in-one ZIP
 
-1. Download `FDMX-1.4.1-Windows.zip`.
+1. Download `FDMX-1.4.2-Windows.zip`.
 2. Right-click the ZIP, choose **Extract All...**, pick a folder, and click **Extract**.
-3. Open the extracted folder and run `FDMX_1.4.1_x64-setup.exe`.
+3. Open the extracted folder and run `FDMX_1.4.2_x64-setup.exe`.
 4. Follow the normal installer steps below.
 5. To add the browser integration, load `extensions\chrome` or `extensions\firefox` as described in **Install the browser extension**.
 
 ## Install with the recommended EXE installer
 
-1. Download `FDMX_1.4.1_x64-setup.exe` from the release page.
-2. Open your **Downloads** folder and double-click `FDMX_1.4.1_x64-setup.exe`.
+1. Download `FDMX_1.4.2_x64-setup.exe` from the release page.
+2. Open your **Downloads** folder and double-click `FDMX_1.4.2_x64-setup.exe`.
 3. If Windows shows **Windows protected your PC**, click **More info**, then click **Run anyway**. FDMX is not code-signed, so this warning can appear.
 4. The **FDMX Setup** wizard opens. Click **Next**.
 5. Keep the default install location, or click **Browse...** and choose another folder. Click **Next**.
 6. Click **Install** and wait for the progress bar to finish.
 7. Leave **Run FDMX** checked if you want to open the app immediately, then click **Finish**.
 8. If you did not leave it checked, open the Start menu, search for **FAHIM Download Manager**, and click it.
-9. In FDMX, open **Settings > About** and confirm the version is **1.4.1**.
+9. In FDMX, open **Settings > About** and confirm the version is **1.4.2**.
 
 The EXE installer is per-user and installs to `%LOCALAPPDATA%\FDMX`, so it normally does not ask for administrator rights.
 
 ## Install with the MSI package
 
-1. Download `FDMX_1.4.1_x64_en-US.msi`.
+1. Download `FDMX_1.4.2_x64_en-US.msi`.
 2. Double-click the file.
 3. If Windows asks **Do you want to allow this app to make changes to your device?**, click **Yes**. The MSI may require administrator approval.
 4. Click **Next** on the welcome screen.
 5. Accept the license terms if shown, then click **Next**.
 6. Keep the default destination folder or choose another one, then click **Next**.
 7. Click **Install**, wait for the progress bar, then click **Finish**.
-8. Launch **FAHIM Download Manager** from the Start menu and confirm **1.4.1** in **Settings > About**.
+8. Launch **FAHIM Download Manager** from the Start menu and confirm **1.4.2** in **Settings > About**.
 
 Use either the EXE or the MSI, not both. If FDMX is already installed, the new package upgrades the existing copy.
 
 ## Upgrade from an older version
 
 1. Right-click the FDMX tray icon and choose **Quit FDMX**. Do not install while the app is running.
-2. Download the new `FDMX_1.4.1_x64-setup.exe`.
+2. Download the new `FDMX_1.4.2_x64-setup.exe`.
 3. Run it and follow the same steps as the normal installer.
 4. Your settings, download history, and existing files are kept.
-5. Confirm **1.4.1** in **Settings > About**, then start FDMX again.
+5. Confirm **1.4.2** in **Settings > About**, then start FDMX again.
 
 ## Portable use (no installation)
 

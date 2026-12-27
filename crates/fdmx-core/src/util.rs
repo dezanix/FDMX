@@ -86,41 +86,114 @@ pub fn filename_from_url(raw: &str) -> String {
         }
     };
     let name = sanitize_filename(&name);
-    if dir_like || Path::new(&name).extension().is_none() {
+    if dir_like || !has_usable_extension(&name) {
         format!("{name}.bin")
     } else {
         name
     }
 }
 
+pub fn filename_from_url_path(raw: &str) -> Option<String> {
+    let parsed = url::Url::parse(raw).ok()?;
+    if parsed.path().is_empty() || parsed.path().ends_with('/') {
+        return None;
+    }
+    let last = parsed.path_segments()?.filter(|p| !p.is_empty()).last()?;
+    let decoded = percent_encoding::percent_decode_str(last)
+        .decode_utf8_lossy()
+        .to_string();
+    let name = sanitize_filename(&decoded);
+    (!name.is_empty()).then_some(name)
+}
+
+fn unquote_header_value(value: &str) -> String {
+    let trimmed = value.trim();
+    let inner = trimmed
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or(trimmed);
+    let mut out = String::with_capacity(inner.len());
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else {
+            out.push(ch);
+        }
+    }
+    if escaped {
+        out.push('\\');
+    }
+    out
+}
+
+fn decode_extended_filename(value: &str) -> Option<String> {
+    let value = unquote_header_value(value);
+    let mut parts = value.splitn(3, '\'');
+    let (charset, encoded) = match (parts.next(), parts.next(), parts.next()) {
+        (Some(charset), Some(_language), Some(encoded)) => {
+            (charset.trim().to_ascii_lowercase(), encoded)
+        }
+        _ => ("utf-8".to_string(), value.as_str()),
+    };
+    let bytes: Vec<u8> = percent_encoding::percent_decode_str(encoded).collect();
+    let decoded = if matches!(charset.as_str(), "iso-8859-1" | "latin1" | "latin-1") {
+        bytes.into_iter().map(char::from).collect()
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    (!decoded.is_empty()).then_some(decoded)
+}
+
 pub fn parse_content_disposition(value: &str) -> Option<String> {
-    for part in value.split(';') {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in value.chars() {
+        if escaped {
+            part.push(ch);
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => {
+                part.push(ch);
+                escaped = true;
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                part.push(ch);
+            }
+            ';' if !in_quotes => parts.push(std::mem::take(&mut part)),
+            _ => part.push(ch),
+        }
+    }
+    parts.push(part);
+
+    let mut plain = None;
+    let mut extended = None;
+    for part in parts {
         let part = part.trim();
-        if let Some(rest) = part.strip_prefix("filename*=") {
-            let rest = rest.trim_matches('"');
-            let decoded = if let Some(idx) = rest.find("''") {
-                let encoded = &rest[idx + 2..];
-                percent_encoding::percent_decode_str(encoded)
-                    .decode_utf8_lossy()
-                    .to_string()
-            } else {
-                rest.to_string()
-            };
-            if !decoded.is_empty() {
-                return Some(decoded);
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        if key == "filename*" {
+            if extended.is_none() {
+                extended = decode_extended_filename(value);
+            }
+        } else if key == "filename" && plain.is_none() {
+            let name = unquote_header_value(value);
+            if !name.is_empty() {
+                plain = Some(name);
             }
         }
     }
-    for part in value.split(';') {
-        let part = part.trim();
-        if let Some(rest) = part.strip_prefix("filename=") {
-            let rest = rest.trim().trim_matches('"');
-            if !rest.is_empty() {
-                return Some(rest.to_string());
-            }
-        }
-    }
-    None
+    extended.or(plain)
 }
 
 pub fn unique_path(dir: &Path, filename: &str) -> PathBuf {
@@ -221,12 +294,49 @@ pub fn extension_for_mime(mime: &str) -> Option<&'static str> {
 /// broad so uncommon video, archive, document and software formats are not
 /// renamed to `.bin`.
 pub fn is_usable_extension(ext: &str) -> bool {
+    let ext = ext.to_ascii_lowercase();
     !ext.is_empty()
         && ext != "bin"
+        && ext != "com"
+        && ext != "net"
+        && ext != "org"
+        && ext != "gov"
+        && ext != "edu"
         && ext.len() <= 32
         && ext
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+'))
+}
+
+pub fn extension_for_magic(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"MZ") {
+        return Some("exe");
+    }
+    if bytes.starts_with(b"%PDF-") {
+        return Some("pdf");
+    }
+    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
+        return Some("zip");
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("png");
+    }
+    if bytes.starts_with(b"\xff\xd8\xff") {
+        return Some("jpg");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("gif");
+    }
+    if bytes.starts_with(b"Rar!\x1a\x07") {
+        return Some("rar");
+    }
+    if bytes.starts_with(b"7z\xbc\xaf\x27\x1c") {
+        return Some("7z");
+    }
+    if bytes.starts_with(b"\x1f\x8b") {
+        return Some("gz");
+    }
+    None
 }
 
 pub fn has_usable_extension(name: &str) -> bool {
@@ -234,6 +344,14 @@ pub fn has_usable_extension(name: &str) -> bool {
 }
 
 pub fn apply_mime_extension(name: &str, mime: Option<&str>) -> String {
+    apply_extension_with_magic(name, mime, None)
+}
+
+pub fn apply_extension_with_magic(
+    name: &str,
+    mime: Option<&str>,
+    magic_ext: Option<&str>,
+) -> String {
     let mut name = name.trim().to_string();
     let ext = extension_of(&name);
     if is_usable_extension(&ext) {
@@ -242,8 +360,14 @@ pub fn apply_mime_extension(name: &str, mime: Option<&str>) -> String {
     if ext == "bin" && name.to_ascii_lowercase().ends_with(".bin") {
         name.truncate(name.len() - 4);
         name = name.trim_end_matches(['.', ' ']).to_string();
+    } else if matches!(ext.as_str(), "com" | "net" | "org" | "gov" | "edu") {
+        name.truncate(name.len().saturating_sub(ext.len() + 1));
+        name = name.trim_end_matches(['.', ' ']).to_string();
     }
-    let Some(mime_ext) = mime.and_then(extension_for_mime) else {
+    let fallback = mime
+        .and_then(extension_for_mime)
+        .or_else(|| magic_ext.filter(|ext| is_usable_extension(ext)));
+    let Some(ext) = fallback else {
         return if name.is_empty() {
             "download.bin".to_string()
         } else {
@@ -251,9 +375,9 @@ pub fn apply_mime_extension(name: &str, mime: Option<&str>) -> String {
         };
     };
     if name.is_empty() {
-        format!("download.{mime_ext}")
+        format!("download.{ext}")
     } else {
-        format!("{name}.{mime_ext}")
+        format!("{name}.{ext}")
     }
 }
 
@@ -406,7 +530,48 @@ mod tests {
             parse_content_disposition("attachment; filename*=UTF-8''my%20file%20%E2%9C%93.zip"),
             Some("my file \u{2713}.zip".into())
         );
+        assert_eq!(
+            parse_content_disposition(
+                "attachment; filename=\"fallback.exe\"; FILENAME*=utf-8''Install%20Google%20Play%20Games.exe"
+            ),
+            Some("Install Google Play Games.exe".into())
+        );
+        assert_eq!(
+            parse_content_disposition("attachment; filename=\"semi;colon.pdf\""),
+            Some("semi;colon.pdf".into())
+        );
         assert_eq!(parse_content_disposition("inline"), None);
+    }
+
+    #[test]
+    fn reads_filename_from_url_path_without_query() {
+        assert_eq!(
+            filename_from_url_path(
+                "https://cdn.example/files/Install%20Google%20Play%20Games.exe?token=secret"
+            ),
+            Some("Install Google Play Games.exe".into())
+        );
+        assert_eq!(
+            filename_from_url_path("https://example.com/download/"),
+            None
+        );
+    }
+
+    #[test]
+    fn unique_path_preserves_name_and_appends_number() {
+        let dir = std::env::temp_dir().join(format!("fdmx-util-unique-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Install-GooglePlayGames.exe"), b"one").unwrap();
+        std::fs::write(dir.join("Install-GooglePlayGames (1).exe"), b"two").unwrap();
+        assert_eq!(
+            unique_path(&dir, "Install-GooglePlayGames.exe")
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "Install-GooglePlayGames (2).exe"
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -454,7 +619,10 @@ mod tests {
         assert!(has_usable_extension("file.gnumeric"));
         assert!(!has_usable_extension("download.bin"));
         assert!(!has_usable_extension("download"));
-        assert_eq!(apply_mime_extension("download", Some("text/html")), "download.html");
+        assert_eq!(
+            apply_mime_extension("download", Some("text/html")),
+            "download.html"
+        );
     }
 
     #[test]

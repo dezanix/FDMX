@@ -330,6 +330,7 @@
             referer: location.href,
             title: anchor.textContent?.trim() || document.title,
             filename: anchorFilename(anchor, href),
+            filenameSource: anchor.hasAttribute("download") ? "anchor" : "url",
             mime: info?.mime || "",
           },
           () => void chrome.runtime.lastError,

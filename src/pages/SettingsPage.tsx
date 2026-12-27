@@ -731,6 +731,12 @@ export function SettingsPage() {
             checked={draft.confirmOnExit}
             onChange={(v) => set("confirmOnExit", v)}
           />
+          <SwitchRow
+            title="Download diagnostics"
+            desc="Opt in to sanitized request and response logs for troubleshooting. Cookies, authorization headers and POST bodies are never recorded."
+            checked={draft.diagnostics}
+            onChange={(v) => set("diagnostics", v)}
+          />
           <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface-deep)] px-3 py-2">
             <div>
               <div className="text-[12px] font-medium text-[var(--text)]">On manual launch</div>

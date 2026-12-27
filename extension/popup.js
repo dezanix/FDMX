@@ -4,6 +4,7 @@ const statusEl = $("status");
 const urlInput = $("url");
 const mediaList = $("media");
 const detect = $("detect");
+const diagnostics = $("diagnostics");
 
 function sendToBackground(message) {
   return new Promise((resolve) => {
@@ -108,9 +109,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   setInterval(refreshStatus, 4000);
 
   const stored = await new Promise((resolve) =>
-    chrome.storage.local.get({ mediaDetection: true }, resolve),
+    chrome.storage.local.get({ mediaDetection: true, fdmxDiagnostics: false }, resolve),
   );
   detect.checked = stored.mediaDetection !== false;
+  diagnostics.checked = stored.fdmxDiagnostics === true;
   try {
     chrome.storage.local.remove("takeoverDownloads");
   } catch {
@@ -163,4 +165,8 @@ $("scan").addEventListener("click", scan);
 
 detect.addEventListener("change", () => {
   sendToBackground({ type: "fdmx:set-detection", enabled: detect.checked });
+});
+
+diagnostics.addEventListener("change", () => {
+  chrome.storage.local.set({ fdmxDiagnostics: diagnostics.checked });
 });

@@ -65,6 +65,15 @@ pub struct UploadReservation {
     pub temp_path: PathBuf,
 }
 
+#[derive(Debug, Clone)]
+pub struct BrowserVerification {
+    pub filename: String,
+    pub final_url: String,
+    pub mime_type: Option<String>,
+    pub total_bytes: u64,
+    pub resumable: bool,
+}
+
 #[derive(Clone)]
 pub struct TaskHandle {
     pub cancel: CancellationToken,
@@ -196,16 +205,147 @@ impl Engine {
         .await
         .ok()?
         .ok()?;
-        let mut name = probe
+        let source = filename_source(req);
+        let existing = req
             .filename
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| util::filename_from_url(&probe.final_url));
-        name = util::apply_mime_extension(&name, probe.mime.as_deref());
-        let name = util::sanitize_filename(&name);
+            .unwrap_or_else(|| util::filename_from_url(&req.url));
+        let name = resolve_http_filename_with_final_url(
+            &existing,
+            probe.filename.as_deref(),
+            probe.mime.as_deref(),
+            probe.magic_extension(),
+            &source,
+            req.title.as_deref(),
+            Some(&probe.final_url),
+        );
         (!name.is_empty()).then_some(name)
+    }
+
+    pub fn log_diagnostic(&self, event: &str, fields: serde_json::Value) {
+        let enabled = self.settings.read().diagnostics || crate::diagnostics::env_enabled();
+        if enabled {
+            let _ = crate::diagnostics::append("engine", event, fields);
+        }
+    }
+
+    pub async fn verify_browser_download(
+        &self,
+        req: &AddDownloadRequest,
+    ) -> Result<BrowserVerification> {
+        let settings = self.settings();
+        let ctx = request_context(req, &settings);
+        let timeout = Duration::from_secs(settings.connection_timeout_secs.clamp(5, 20));
+        let probe = match tokio::time::timeout(
+            timeout,
+            http::verify_download(&self.client(), &req.url, &ctx, &settings.user_agent),
+        )
+        .await
+        {
+            Ok(Ok(probe)) => probe,
+            Ok(Err(error)) => {
+                let message = diagnostic_error(&error);
+                self.log_diagnostic(
+                    "browser_verify",
+                    serde_json::json!({
+                        "url": crate::diagnostics::sanitize_url(&req.url),
+                        "method": "GET",
+                        "ok": false,
+                        "reason": message,
+                    }),
+                );
+                return Err(Error::Message(message));
+            }
+            Err(_) => {
+                let message = format!(
+                    "timed out after {} seconds while checking the download",
+                    timeout.as_secs()
+                );
+                self.log_diagnostic(
+                    "browser_verify",
+                    serde_json::json!({
+                        "url": crate::diagnostics::sanitize_url(&req.url),
+                        "method": "GET",
+                        "ok": false,
+                        "reason": message,
+                    }),
+                );
+                return Err(Error::Message(message));
+            }
+        };
+
+        let source = filename_source(req);
+        let existing = req
+            .filename
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| util::filename_from_url(&req.url));
+        let expected_html = filename_expects_html(&existing);
+        let html = probe.looks_like_html();
+        if html && !expected_html {
+            let message = "the server returned an HTML page instead of a file".to_string();
+            self.log_diagnostic(
+                "browser_verify",
+                self.probe_diagnostic(&req.url, "GET", &probe, Some(&message)),
+            );
+            return Err(Error::Message(message));
+        }
+        let filename = resolve_http_filename_with_final_url(
+            &existing,
+            probe.filename.as_deref(),
+            probe.mime.as_deref(),
+            probe.magic_extension(),
+            &source,
+            req.title.as_deref(),
+            Some(&probe.final_url),
+        );
+        self.log_diagnostic(
+            "browser_verify",
+            self.probe_diagnostic(&req.url, "GET", &probe, None),
+        );
+        Ok(BrowserVerification {
+            filename,
+            final_url: probe.final_url,
+            mime_type: probe.mime,
+            total_bytes: probe.total_bytes,
+            resumable: probe.resumable,
+        })
+    }
+
+    fn probe_diagnostic(
+        &self,
+        url: &str,
+        method: &str,
+        probe: &http::ProbeInfo,
+        reason: Option<&str>,
+    ) -> serde_json::Value {
+        let head = probe.head.as_ref();
+        serde_json::json!({
+            "url": crate::diagnostics::sanitize_url(url),
+            "finalUrl": crate::diagnostics::sanitize_url(&probe.final_url),
+            "method": method,
+            "status": probe.status,
+            "headStatus": head.map(|head| head.status),
+            "headFinalUrl": head.map(|head| crate::diagnostics::sanitize_url(&head.final_url)),
+            "headContentType": head.and_then(|head| head.mime.clone()),
+            "headContentDisposition": head.and_then(|head| head.content_disposition.clone()),
+            "headFilename": head.and_then(|head| head.filename.clone()),
+            "contentType": probe.mime,
+            "contentDisposition": probe.content_disposition,
+            "filename": probe.filename,
+            "totalBytes": probe.total_bytes,
+            "resumable": probe.resumable,
+            "usedGet": probe.used_get,
+            "fallbackReason": probe.fallback_reason,
+            "firstBytes": probe.first_bytes.len(),
+            "magicExtension": probe.magic_extension(),
+            "reason": reason,
+        })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EngineEvent> {
@@ -274,11 +414,13 @@ impl Engine {
         if url.is_empty() && torrent_data.is_none() {
             return Err(Error::Message("a URL is required".into()));
         }
-        let custom_filename = req
+        let source = filename_source(&req);
+        let has_supplied_filename = req
             .filename
             .as_deref()
-            .map(|f| !f.trim().is_empty() && !filename_is_weak(f))
-            .unwrap_or(false);
+            .is_some_and(|f| !f.trim().is_empty());
+        let custom_filename = has_supplied_filename && source == "user";
+        let browser_filename = has_supplied_filename && source == "browser";
         let requested_kind = req.kind.as_deref().unwrap_or("");
         let mut kind = DownloadKind::parse(requested_kind);
         if magnet || torrent_data.is_some() {
@@ -339,7 +481,7 @@ impl Engine {
             return Err(Error::Duplicate);
         }
 
-        let mut filename = if custom_filename {
+        let mut filename = if custom_filename || browser_filename {
             util::sanitize_filename(req.filename.as_deref().unwrap())
         } else if kind == DownloadKind::Torrent {
             let name = req
@@ -426,8 +568,16 @@ impl Engine {
                 .unwrap_or(serde_json::Value::Null)
         });
 
+        let stored_source = if custom_filename {
+            "user"
+        } else if browser_filename {
+            "browser"
+        } else {
+            "url"
+        };
         let mut meta = serde_json::json!({
             "customFilename": custom_filename,
+            "filenameSource": stored_source,
             "uniqueFilename": unique_filename,
             "headers": headers_json,
             "cookiesEnc": cookies_enc,
@@ -585,7 +735,9 @@ impl Engine {
             }
             suffix += 1;
             if suffix > 100_000 {
-                return Err(Error::Message("could not reserve an upload filename".into()));
+                return Err(Error::Message(
+                    "could not reserve an upload filename".into(),
+                ));
             }
         };
         if let Some(name) = final_path.file_name().and_then(|s| s.to_str()) {
@@ -603,8 +755,12 @@ impl Engine {
         };
         let cookies_enc = req.cookies.as_deref().map(crate::secret::protect);
         let headers_json = req.headers.as_ref().map(|h| {
-            serde_json::to_value(h.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>())
-                .unwrap_or(serde_json::Value::Null)
+            serde_json::to_value(
+                h.iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or(serde_json::Value::Null)
         });
         let now = util::now_rfc3339();
         let meta = serde_json::json!({
@@ -694,11 +850,9 @@ impl Engine {
         dl.updated_at = now;
         self.db.save_download(&dl)?;
         let _ = self.db.log_event(Some(&dl.id), "added", Some(&dl.url));
-        let _ = self.db.log_event(
-            Some(&dl.id),
-            "completed",
-            Some(&util::human_bytes(len)),
-        );
+        let _ = self
+            .db
+            .log_event(Some(&dl.id), "completed", Some(&util::human_bytes(len)));
         self.emit_changed(&dl);
         let notifications = self.settings.read().notifications.clone();
         if notifications.enabled && notifications.on_completed {
@@ -1721,39 +1875,174 @@ fn is_html_probe(probe: &MediaProbe) -> bool {
         })
 }
 
-fn filename_is_weak(name: &str) -> bool {
-    !util::has_usable_extension(name)
+fn strip_duplicate_suffix(stem: &str) -> &str {
+    let trimmed = stem.trim();
+    if let Some(inner) = trimmed.strip_suffix(')') {
+        if let Some(open) = inner.rfind(" (") {
+            let counter = &inner[open + 2..];
+            if !counter.is_empty() && counter.chars().all(|c| c.is_ascii_digit()) {
+                return inner[..open].trim_end();
+            }
+        }
+    }
+    trimmed
 }
 
+fn filename_has_placeholder_stem(name: &str) -> bool {
+    let stem = Path::new(name.trim())
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
+    let base = strip_duplicate_suffix(stem).to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "download" | "file" | "get" | "setup" | "videoplayback"
+    )
+}
+
+fn filename_is_weak(name: &str) -> bool {
+    !util::has_usable_extension(name) || filename_has_placeholder_stem(name)
+}
+
+fn filename_expects_html(name: &str) -> bool {
+    matches!(util::extension_of(name).as_str(), "html" | "htm" | "xhtml")
+}
+
+fn diagnostic_error(error: &Error) -> String {
+    match error {
+        Error::Status { status, .. } => format!("HTTP {status}"),
+        Error::Http(e) => {
+            if e.is_timeout() {
+                "network timeout".into()
+            } else if e.is_connect() {
+                "connection failed".into()
+            } else {
+                "network error".into()
+            }
+        }
+        Error::InvalidUrl(_) => "invalid URL".into(),
+        Error::Message(message) => message.clone(),
+        Error::UnsupportedMedia(message) => format!("unsupported media: {message}"),
+        Error::Io(e) => format!("I/O error: {}", e.kind()),
+        Error::Truncated { got, expected } => {
+            format!("stream ended early ({got} of {expected} bytes)")
+        }
+        Error::Retries { attempts, .. } => format!("all {attempts} retry attempts failed"),
+        other => other.to_string(),
+    }
+}
+
+fn filename_source(req: &AddDownloadRequest) -> String {
+    let raw = req.filename_source.as_deref().unwrap_or("user").trim();
+    if raw.is_empty() {
+        "user".into()
+    } else {
+        raw.to_ascii_lowercase()
+    }
+}
+
+fn request_context(req: &AddDownloadRequest, settings: &Settings) -> RequestContext {
+    RequestContext {
+        headers: req
+            .headers
+            .as_ref()
+            .map(|h| h.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default(),
+        cookies: req.cookies.clone(),
+        user_agent: req
+            .user_agent
+            .clone()
+            .or_else(|| Some(settings.user_agent.clone())),
+        username: req.username.clone(),
+        password: req.password.clone(),
+        referer: req.referer.clone(),
+        method: req.method.clone(),
+        body: req.body.clone(),
+        content_type: req.content_type.clone(),
+    }
+}
+
+#[cfg(test)]
 fn resolve_http_filename(
     existing: &str,
     probe_filename: Option<&str>,
     probe_mime: Option<&str>,
-    custom: bool,
-    unique: bool,
+    probe_magic: Option<&str>,
+    source: &str,
     title: Option<&str>,
 ) -> String {
-    let weak = filename_is_weak(existing);
+    resolve_http_filename_with_final_url(
+        existing,
+        probe_filename,
+        probe_mime,
+        probe_magic,
+        source,
+        title,
+        None,
+    )
+}
+
+fn resolve_http_filename_with_final_url(
+    existing: &str,
+    probe_filename: Option<&str>,
+    probe_mime: Option<&str>,
+    probe_magic: Option<&str>,
+    source: &str,
+    title: Option<&str>,
+    final_url: Option<&str>,
+) -> String {
+    let apply = |name: &str| {
+        util::sanitize_filename(&util::apply_extension_with_magic(
+            name,
+            probe_mime,
+            probe_magic,
+        ))
+    };
     let probed = probe_filename
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(util::sanitize_filename)
         .filter(|name| !name.is_empty());
-    let candidate = if weak {
-        probed
-            .or_else(|| {
-                title
-                    .map(str::trim)
-                    .filter(|title| title.len() >= 2)
-                    .map(util::sanitize_filename)
-            })
-            .unwrap_or_else(|| existing.to_string())
-    } else if custom || unique {
-        existing.to_string()
-    } else {
-        probed.unwrap_or_else(|| existing.to_string())
-    };
-    util::sanitize_filename(&util::apply_mime_extension(&candidate, probe_mime))
+
+    if source.eq_ignore_ascii_case("user") && !existing.trim().is_empty() {
+        return apply(existing);
+    }
+    if let Some(name) = probed {
+        return apply(&name);
+    }
+
+    let url_name = final_url
+        .and_then(util::filename_from_url_path)
+        .filter(|name| !filename_has_placeholder_stem(name));
+    let title_name = title
+        .map(str::trim)
+        .filter(|title| title.len() >= 2)
+        .map(util::sanitize_filename)
+        .filter(|title| !title.is_empty() && !filename_has_placeholder_stem(title));
+
+    if source.eq_ignore_ascii_case("browser") || source.eq_ignore_ascii_case("anchor") {
+        if !filename_is_weak(existing) {
+            return apply(existing);
+        }
+        if let Some(name) = url_name {
+            return apply(&name);
+        }
+        if let Some(title) = title_name {
+            return apply(&title);
+        }
+        return apply(existing);
+    }
+
+    if let Some(name) = url_name {
+        return apply(&name);
+    }
+    if let Some(title) = title_name {
+        return apply(&title);
+    }
+    if !filename_is_weak(existing) {
+        return apply(existing);
+    }
+    apply(existing)
 }
 
 fn remove_temp_files(dl: &Download) -> Result<()> {
@@ -1926,6 +2215,7 @@ fn start_task(engine: &Arc<Engine>, mut dl: Download) {
         .insert(dl.id.clone(), handle.clone());
 
     let was_new = dl.started_at.is_none();
+    dl.error = None;
     dl.status = DownloadStatus::Downloading;
     dl.active_connections = 0;
     dl.updated_at = util::now_rfc3339();
@@ -1955,7 +2245,7 @@ async fn execute(engine: &Arc<Engine>, dl: &mut Download, handle: &TaskHandle) -
     let settings = engine.settings();
     let client = engine.client();
     let ctx = RequestContext::from_download(dl, &settings.user_agent);
-    match dl.kind {
+    let result = match dl.kind {
         DownloadKind::Http => run_http(engine, dl, handle, &settings, &client, &ctx).await,
         DownloadKind::Hls | DownloadKind::Dash => {
             run_media(engine, dl, handle, &settings, &client, &ctx).await
@@ -1969,7 +2259,23 @@ async fn execute(engine: &Arc<Engine>, dl: &mut Download, handle: &TaskHandle) -
         DownloadKind::Torrent => Err(Error::Message(
             "torrent downloads must use the torrent engine".into(),
         )),
+    };
+    if let Err(error) = &result {
+        if !error.is_cancel() {
+            engine.log_diagnostic(
+                "download_failed",
+                serde_json::json!({
+                    "id": dl.id,
+                    "kind": dl.kind.as_str(),
+                    "url": crate::diagnostics::sanitize_url(&dl.url),
+                    "finalUrl": dl.final_url.as_deref().map(crate::diagnostics::sanitize_url),
+                    "filename": dl.filename,
+                    "reason": diagnostic_error(error),
+                }),
+            );
+        }
     }
+    result
 }
 
 async fn run_http(
@@ -1980,16 +2286,51 @@ async fn run_http(
     client: &reqwest::Client,
     ctx: &RequestContext,
 ) -> Result<()> {
-    if ctx
+    let is_post = ctx
         .method
         .as_deref()
-        .is_some_and(|m| m.eq_ignore_ascii_case("POST"))
-    {
+        .is_some_and(|m| m.eq_ignore_ascii_case("POST"));
+    if is_post {
         return run_http_post(engine, dl, handle, settings, client, ctx).await;
     }
-    let probe = http::probe(client, &dl.url, ctx, &settings.user_agent).await?;
+    let probe = match http::probe(client, &dl.url, ctx, &settings.user_agent).await {
+        Ok(probe) => probe,
+        Err(error) => {
+            engine.log_diagnostic(
+                "http_probe_failed",
+                serde_json::json!({
+                    "url": crate::diagnostics::sanitize_url(&dl.url),
+                    "method": "HEAD/GET",
+                    "reason": diagnostic_error(&error),
+                }),
+            );
+            return Err(error);
+        }
+    };
     if handle.cancel.is_cancelled() {
         return Err(segmented::cancel_error(&handle.intent));
+    }
+    engine.log_diagnostic(
+        "http_probe",
+        engine.probe_diagnostic(
+            &dl.url,
+            if probe.used_get { "GET" } else { "HEAD" },
+            &probe,
+            None,
+        ),
+    );
+    if probe.looks_like_html() && !filename_expects_html(&dl.filename) {
+        let message = "the server returned an HTML page instead of a file".to_string();
+        engine.log_diagnostic(
+            "http_rejected",
+            engine.probe_diagnostic(
+                &dl.url,
+                if probe.used_get { "GET" } else { "HEAD" },
+                &probe,
+                Some(&message),
+            ),
+        );
+        return Err(Error::Message(message));
     }
 
     dl.final_url = Some(probe.final_url.clone());
@@ -2001,17 +2342,26 @@ async fn run_http(
         .get("customFilename")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let unique_filename = meta
-        .get("uniqueFilename")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let candidate = resolve_http_filename(
+    let source = meta
+        .get("filenameSource")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            if custom_filename {
+                "user".into()
+            } else {
+                "url".into()
+            }
+        });
+    let initial_filename = dl.filename.clone();
+    let candidate = resolve_http_filename_with_final_url(
         &dl.filename,
         probe.filename.as_deref(),
         probe.mime.as_deref(),
-        custom_filename,
-        unique_filename,
+        probe.magic_extension(),
+        &source,
         meta.get("title").and_then(|v| v.as_str()),
+        Some(&probe.final_url),
     );
     if candidate != dl.filename {
         let dir = PathBuf::from(&dl.directory);
@@ -2020,7 +2370,7 @@ async fn run_http(
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_string)
-            .unwrap_or(candidate);
+            .unwrap_or_else(|| candidate.clone());
         dl.file_path = Some(target.to_string_lossy().to_string());
         if settings.auto_categorize {
             dl.category = util::categorize(
@@ -2029,6 +2379,27 @@ async fn run_http(
             );
         }
     }
+    let head = probe.head.as_ref();
+    engine.log_diagnostic(
+        "http_filename",
+        serde_json::json!({
+            "url": crate::diagnostics::sanitize_url(&dl.url),
+            "finalUrl": crate::diagnostics::sanitize_url(&probe.final_url),
+            "source": source,
+            "existingFilename": initial_filename,
+            "browserFilename": initial_filename,
+            "headFinalUrl": head.map(|head| crate::diagnostics::sanitize_url(&head.final_url)),
+            "headContentDisposition": head.and_then(|head| head.content_disposition.clone()),
+            "headFilename": head.and_then(|head| head.filename.clone()),
+            "getFinalUrl": crate::diagnostics::sanitize_url(&probe.final_url),
+            "getContentDisposition": probe.content_disposition,
+            "getFilename": probe.filename,
+            "urlPathFilename": util::filename_from_url_path(&probe.final_url),
+            "title": meta.get("title").and_then(|v| v.as_str()),
+            "candidate": candidate,
+            "resolvedFilename": dl.filename,
+        }),
+    );
 
     let dir = PathBuf::from(&dl.directory);
     util::ensure_dir(&dir)?;
@@ -2208,6 +2579,9 @@ async fn run_http(
 
     let final_path = util::unique_path(&dir, &dl.filename);
     std::fs::rename(&temp_path, &final_path)?;
+    if let Some(name) = final_path.file_name().and_then(|name| name.to_str()) {
+        dl.filename = name.to_string();
+    }
     dl.file_path = Some(final_path.to_string_lossy().to_string());
     dl.temp_path = None;
     dl.total_bytes = file_len;
@@ -2242,7 +2616,10 @@ async fn run_http_post(
     handle.progress.downloaded.store(0, Ordering::Relaxed);
     handle.progress.set_total(dl.total_bytes);
     handle.meter.reset(0);
-    handle.progress.active_connections.store(1, Ordering::Relaxed);
+    handle
+        .progress
+        .active_connections
+        .store(1, Ordering::Relaxed);
     handle.progress.segments_total.store(1, Ordering::Relaxed);
     handle.progress.segments_done.store(0, Ordering::Relaxed);
     *handle.segments.lock() = vec![Segment {
@@ -2259,7 +2636,10 @@ async fn run_http_post(
         if handle.cancel.is_cancelled() {
             return Err(segmented::cancel_error(&handle.intent));
         }
-        match http::send_post(client, &dl.url, ctx, &settings.user_agent).send().await {
+        match http::send_post(client, &dl.url, ctx, &settings.user_agent)
+            .send()
+            .await
+        {
             Ok(resp) => break resp,
             Err(e) => {
                 let error = Error::from(e);
@@ -2279,12 +2659,38 @@ async fn run_http_post(
         });
     }
     dl.final_url = Some(resp.url().to_string());
-    if let Some(mime) = resp
+    let mime = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-    {
-        dl.mime_type = Some(mime.to_string());
+        .map(str::to_string);
+    if let Some(mime) = &mime {
+        dl.mime_type = Some(mime.clone());
+    }
+    let disposition = resp
+        .headers()
+        .get(reqwest::header::CONTENT_DISPOSITION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(util::parse_content_disposition);
+    let meta = dl.meta.clone().unwrap_or_else(|| serde_json::json!({}));
+    let source = meta
+        .get("filenameSource")
+        .and_then(|v| v.as_str())
+        .unwrap_or("url");
+    if http::is_html_mime(mime.as_deref()) && !filename_expects_html(&dl.filename) {
+        let message = "the server returned an HTML page instead of a file".to_string();
+        _engine.log_diagnostic(
+            "http_post_rejected",
+            serde_json::json!({
+                "url": crate::diagnostics::sanitize_url(&dl.url),
+                "finalUrl": dl.final_url.as_deref().map(crate::diagnostics::sanitize_url),
+                "method": "POST",
+                "status": status.as_u16(),
+                "contentType": mime,
+                "reason": message,
+            }),
+        );
+        return Err(Error::Message(message));
     }
     if let Some(len) = resp
         .headers()
@@ -2301,14 +2707,21 @@ async fn run_http_post(
     let mut file = tokio::fs::File::create(&temp_path).await?;
     let mut stream = resp.bytes_stream();
     let mut downloaded = 0u64;
+    let mut first_chunk: Option<Vec<u8>> = None;
     while let Some(chunk) = stream.next().await {
         if handle.cancel.is_cancelled() {
-            handle.progress.active_connections.store(0, Ordering::Relaxed);
+            handle
+                .progress
+                .active_connections
+                .store(0, Ordering::Relaxed);
             return Err(segmented::cancel_error(&handle.intent));
         }
         let chunk = chunk.map_err(Error::from)?;
         if chunk.is_empty() {
             continue;
+        }
+        if first_chunk.is_none() {
+            first_chunk = Some(chunk.to_vec());
         }
         file.write_all(&chunk).await?;
         downloaded += chunk.len() as u64;
@@ -2321,10 +2734,73 @@ async fn run_http_post(
     file.flush().await?;
     drop(file);
     if handle.cancel.is_cancelled() {
-        handle.progress.active_connections.store(0, Ordering::Relaxed);
+        handle
+            .progress
+            .active_connections
+            .store(0, Ordering::Relaxed);
         return Err(segmented::cancel_error(&handle.intent));
     }
-    handle.progress.active_connections.store(0, Ordering::Relaxed);
+    if downloaded == 0 {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        return Err(Error::Message("the server returned an empty file".into()));
+    }
+    if let Some(first) = first_chunk.as_deref() {
+        if http::looks_like_html(first) && !filename_expects_html(&dl.filename) {
+            let message = "the server returned an HTML page instead of a file".to_string();
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            _engine.log_diagnostic(
+                "http_post_rejected",
+                serde_json::json!({
+                    "url": crate::diagnostics::sanitize_url(&dl.url),
+                    "finalUrl": dl.final_url.as_deref().map(crate::diagnostics::sanitize_url),
+                    "method": "POST",
+                    "status": status.as_u16(),
+                    "contentType": mime,
+                    "reason": message,
+                }),
+            );
+            return Err(Error::Message(message));
+        }
+    }
+    let magic_ext = first_chunk.as_deref().and_then(util::extension_for_magic);
+    let initial_filename = dl.filename.clone();
+    let candidate = resolve_http_filename_with_final_url(
+        &dl.filename,
+        disposition.as_deref(),
+        mime.as_deref(),
+        magic_ext,
+        source,
+        meta.get("title").and_then(|v| v.as_str()),
+        dl.final_url.as_deref(),
+    );
+    if candidate != dl.filename {
+        dl.filename = candidate.clone();
+        if settings.auto_categorize {
+            dl.category = util::categorize(
+                &util::extension_of(&dl.filename),
+                &_engine.custom_category_extensions(),
+            );
+        }
+    }
+    _engine.log_diagnostic(
+        "http_post_filename",
+        serde_json::json!({
+            "url": crate::diagnostics::sanitize_url(&dl.url),
+            "finalUrl": dl.final_url.as_deref().map(crate::diagnostics::sanitize_url),
+            "source": source,
+            "existingFilename": initial_filename,
+            "contentDisposition": disposition,
+            "contentType": mime,
+            "urlPathFilename": dl.final_url.as_deref().and_then(util::filename_from_url_path),
+            "title": meta.get("title").and_then(|v| v.as_str()),
+            "candidate": candidate,
+            "resolvedFilename": dl.filename,
+        }),
+    );
+    handle
+        .progress
+        .active_connections
+        .store(0, Ordering::Relaxed);
     handle.progress.segments_done.store(1, Ordering::Relaxed);
     let file_len = std::fs::metadata(&temp_path)?.len();
     verify_checksum(dl, &temp_path).await?;
@@ -2583,6 +3059,16 @@ fn finalize(engine: &Arc<Engine>, mut dl: Download, handle: TaskHandle, result: 
             dl.completed_at = Some(dl.updated_at.clone());
             dl.error = None;
             dl.temp_path = None;
+            engine.log_diagnostic(
+                "download_saved",
+                serde_json::json!({
+                    "id": dl.id,
+                    "url": crate::diagnostics::sanitize_url(&dl.url),
+                    "finalUrl": dl.final_url.as_deref().map(crate::diagnostics::sanitize_url),
+                    "filename": dl.filename,
+                    "totalBytes": dl.total_bytes,
+                }),
+            );
             let _ = engine.db.save_download(&dl);
             let _ = engine.db.dequeue(&dl.id);
             let _ = engine.db.log_event(
@@ -2850,8 +3336,8 @@ mod tests {
                 "Attachment.bin",
                 Some("invoice.pdf"),
                 Some("application/octet-stream"),
-                false,
-                false,
+                None,
+                "browser",
                 Some("Gmail"),
             ),
             "invoice.pdf"
@@ -2865,8 +3351,8 @@ mod tests {
                 "download",
                 None,
                 Some("application/pdf"),
-                false,
-                false,
+                None,
+                "browser",
                 Some("Gmail attachment"),
             ),
             "Gmail attachment.pdf"
@@ -2876,8 +3362,8 @@ mod tests {
                 "file.bin",
                 None,
                 Some("application/zip"),
-                false,
-                false,
+                None,
+                "browser",
                 None,
             ),
             "file.zip"
@@ -2891,8 +3377,8 @@ mod tests {
                 "My report.pdf",
                 Some("server-name.pdf"),
                 Some("application/pdf"),
-                true,
-                false,
+                None,
+                "user",
                 None,
             ),
             "My report.pdf"
@@ -2906,11 +3392,505 @@ mod tests {
                 "Attachment (1).bin",
                 Some("photo.jpg"),
                 Some("image/jpeg"),
-                false,
-                true,
+                None,
+                "browser",
                 None,
             ),
             "photo.jpg"
         );
+    }
+
+    #[test]
+    fn domain_like_browser_filename_is_not_an_extension() {
+        assert_eq!(
+            resolve_http_filename(
+                "www.google.com",
+                None,
+                Some("application/vnd.android.package-archive"),
+                None,
+                "browser",
+                Some("Google Play Games"),
+            ),
+            "Google Play Games.apk"
+        );
+        assert_eq!(
+            resolve_http_filename(
+                "www.google.com",
+                Some("installer.exe"),
+                Some("application/octet-stream"),
+                None,
+                "browser",
+                None,
+            ),
+            "installer.exe"
+        );
+        assert_eq!(
+            resolve_http_filename(
+                "game.com",
+                None,
+                Some("application/octet-stream"),
+                Some("exe"),
+                "browser",
+                None,
+            ),
+            "game.exe"
+        );
+    }
+
+    async fn respond_once(status: &str, headers: &[(&str, &str)], body: &[u8]) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut head = format!("HTTP/1.1 {status}\r\n");
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str(&format!(
+            "content-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        ));
+        let mut response = head.into_bytes();
+        response.extend_from_slice(body);
+        tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = match socket.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let _ = socket.write_all(&response).await;
+            let _ = socket.shutdown().await;
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn browser_verification_uses_content_disposition_and_magic() {
+        let base = respond_once(
+            "200 OK",
+            &[
+                ("content-type", "application/octet-stream"),
+                (
+                    "content-disposition",
+                    "attachment; filename=\"GooglePlayGames.exe\"",
+                ),
+            ],
+            b"MZpayload",
+        )
+        .await;
+        let engine = Engine::new(
+            Arc::new(Db::open_in_memory().unwrap()),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let verified = engine
+            .verify_browser_download(&AddDownloadRequest {
+                url: format!("{base}/download?id=secret"),
+                filename: Some("www.google.com".into()),
+                filename_source: Some("browser".into()),
+                verify: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(verified.filename, "GooglePlayGames.exe");
+        assert_eq!(verified.total_bytes, 9);
+        assert!(verified.mime_type.is_some());
+    }
+
+    #[tokio::test]
+    async fn browser_verification_rejects_html_login_page() {
+        let base = respond_once(
+            "200 OK",
+            &[("content-type", "text/html; charset=utf-8")],
+            b"<!doctype html><html><body>Sign in</body></html>",
+        )
+        .await;
+        let engine = Engine::new(
+            Arc::new(Db::open_in_memory().unwrap()),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let error = engine
+            .verify_browser_download(&AddDownloadRequest {
+                url: format!("{base}/download"),
+                filename: Some("www.google.com".into()),
+                filename_source: Some("browser".into()),
+                verify: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("HTML"));
+    }
+
+    #[test]
+    fn content_disposition_beats_browser_filename_but_not_user_name() {
+        assert_eq!(
+            resolve_http_filename(
+                "setup.exe",
+                Some("GooglePlayGames.exe"),
+                Some("application/octet-stream"),
+                None,
+                "browser",
+                None,
+            ),
+            "GooglePlayGames.exe"
+        );
+        assert_eq!(
+            resolve_http_filename(
+                "My Setup.exe",
+                Some("GooglePlayGames.exe"),
+                Some("application/octet-stream"),
+                None,
+                "user",
+                None,
+            ),
+            "My Setup.exe"
+        );
+    }
+
+    #[test]
+    fn content_disposition_supports_extended_filename_encoding() {
+        let disposition = util::parse_content_disposition(
+            "attachment; filename=\"fallback.exe\"; filename*=UTF-8''Install%20Google%20Play%20Games.exe",
+        );
+        assert_eq!(
+            resolve_http_filename_with_final_url(
+                "download.exe",
+                disposition.as_deref(),
+                Some("application/x-msdownload"),
+                None,
+                "browser",
+                Some("Google Play Games"),
+                Some("https://example.com/download?id=secret"),
+            ),
+            "Install Google Play Games.exe"
+        );
+    }
+
+    #[test]
+    fn generic_url_placeholders_are_replaced_by_better_sources() {
+        assert_eq!(
+            resolve_http_filename_with_final_url(
+                "download.exe",
+                None,
+                Some("application/x-msdownload"),
+                None,
+                "browser",
+                Some("Google Play Games"),
+                Some("https://example.com/download?id=secret"),
+            ),
+            "Google Play Games.exe"
+        );
+        assert_eq!(
+            resolve_http_filename_with_final_url(
+                "setup.exe",
+                None,
+                Some("application/x-msdownload"),
+                None,
+                "browser",
+                Some("Google Play Games"),
+                Some("https://cdn.example.com/files/Setup.exe"),
+            ),
+            "Google Play Games.exe"
+        );
+        assert_eq!(
+            resolve_http_filename_with_final_url(
+                "ChromeSuggested.exe",
+                None,
+                Some("application/x-msdownload"),
+                None,
+                "browser",
+                Some("Google Play Games"),
+                Some("https://cdn.example.com/files/Other.exe"),
+            ),
+            "ChromeSuggested.exe"
+        );
+        assert_eq!(
+            resolve_http_filename_with_final_url(
+                "videoplayback.bin",
+                None,
+                Some("video/mp4"),
+                None,
+                "url",
+                Some("Funny Cat Video"),
+                Some("https://rr1.googlevideo.com/videoplayback?id=secret"),
+            ),
+            "Funny Cat Video.mp4"
+        );
+    }
+
+    #[test]
+    fn redirected_url_path_beats_title_when_browser_name_is_generic() {
+        assert_eq!(
+            resolve_http_filename_with_final_url(
+                "download.exe",
+                None,
+                Some("application/x-msdownload"),
+                None,
+                "browser",
+                Some("Google Play Games"),
+                Some("https://cdn.example.com/files/Install-GooglePlayGames.exe?token=secret"),
+            ),
+            "Install-GooglePlayGames.exe"
+        );
+    }
+
+    async fn spawn_mock_download_server(
+        redirect: bool,
+        disposition: Option<&'static str>,
+    ) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        const BODY: &[u8] = b"MZpayload";
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let disposition = disposition.map(str::to_string);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let disposition = disposition.clone();
+                tokio::spawn(async move {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while !buf.windows(4).any(|window| window == b"\r\n\r\n") {
+                        let n = match socket.read(&mut chunk).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => n,
+                        };
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.len() > 65536 {
+                            break;
+                        }
+                    }
+                    let request = String::from_utf8_lossy(&buf);
+                    let mut first = request.lines().next().unwrap_or("").split_whitespace();
+                    let method = first.next().unwrap_or("");
+                    let target = first.next().unwrap_or("");
+                    let path = target.split('?').next().unwrap_or("");
+                    let response = if redirect && path != "/files/Install-GooglePlayGames.exe" {
+                        b"HTTP/1.1 302 Found\r\nlocation: /files/Install-GooglePlayGames.exe?token=secret\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_vec()
+                    } else {
+                        let mut head = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/x-msdownload\r\ncontent-length: {}\r\nconnection: close\r\n",
+                            BODY.len()
+                        );
+                        if let Some(disposition) = &disposition {
+                            head.push_str(&format!("content-disposition: {disposition}\r\n"));
+                        }
+                        head.push_str("\r\n");
+                        let mut out = head.into_bytes();
+                        if method != "HEAD" {
+                            out.extend_from_slice(BODY);
+                        }
+                        out
+                    };
+                    let _ = socket.write_all(&response).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    fn test_download_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "fdmx-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    async fn wait_for_download(engine: &Arc<Engine>, id: &str) -> Download {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let current = engine.db.get_download(id).unwrap().unwrap();
+            if matches!(
+                current.status,
+                DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Cancelled
+            ) {
+                return current;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "download did not finish: status={:?} error={:?}",
+                current.status,
+                current.error
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn run_mock_download(engine: &Arc<Engine>, req: AddDownloadRequest) -> Download {
+        let dl = engine.add_download(req).unwrap();
+        start_task(engine, dl.clone());
+        wait_for_download(engine, &dl.id).await
+    }
+
+    #[tokio::test]
+    async fn download_uses_get_content_disposition_from_actual_response() {
+        let base = spawn_mock_download_server(
+            false,
+            Some("attachment; filename*=UTF-8''Install-GooglePlayGames.exe"),
+        )
+        .await;
+        let dir = test_download_dir("get-disposition");
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let engine = Engine::new(
+            db.clone(),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let dl = run_mock_download(
+            &engine,
+            AddDownloadRequest {
+                url: format!("{base}/download?id=secret"),
+                filename: Some("download.exe".into()),
+                filename_source: Some("browser".into()),
+                title: Some("Google Play Games".into()),
+                directory: Some(dir.display().to_string()),
+                kind: Some("http".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            dl.status,
+            DownloadStatus::Completed,
+            "error: {:?}",
+            dl.error
+        );
+        assert_eq!(dl.filename, "Install-GooglePlayGames.exe");
+        let expected = dir.join("Install-GooglePlayGames.exe");
+        assert_eq!(dl.file_path.as_deref(), Some(expected.to_str().unwrap()));
+        assert_eq!(std::fs::read(&expected).unwrap(), b"MZpayload");
+        let stored = db.get_download(&dl.id).unwrap().unwrap();
+        assert_eq!(stored.filename, dl.filename);
+        assert_eq!(stored.file_path, dl.file_path);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn download_uses_redirected_url_filename_when_no_disposition_exists() {
+        let base = spawn_mock_download_server(true, None).await;
+        let dir = test_download_dir("redirect-url");
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let engine = Engine::new(
+            db.clone(),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let dl = run_mock_download(
+            &engine,
+            AddDownloadRequest {
+                url: format!("{base}/download?id=secret"),
+                filename: Some("download.exe".into()),
+                filename_source: Some("browser".into()),
+                title: Some("Google Play Games".into()),
+                directory: Some(dir.display().to_string()),
+                kind: Some("http".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            dl.status,
+            DownloadStatus::Completed,
+            "error: {:?}",
+            dl.error
+        );
+        assert_eq!(dl.filename, "Install-GooglePlayGames.exe");
+        let expected = dir.join("Install-GooglePlayGames.exe");
+        assert_eq!(dl.file_path.as_deref(), Some(expected.to_str().unwrap()));
+        assert!(expected.exists());
+        let stored = db.get_download(&dl.id).unwrap().unwrap();
+        assert_eq!(stored.filename, dl.filename);
+        assert_eq!(stored.file_path, dl.file_path);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[tokio::test]
+    async fn download_duplicate_keeps_full_name_and_appends_next_number() {
+        let base = spawn_mock_download_server(
+            false,
+            Some("attachment; filename=\"Install-GooglePlayGames.exe\""),
+        )
+        .await;
+        let dir = test_download_dir("duplicate-name");
+        std::fs::write(dir.join("Install-GooglePlayGames.exe"), b"old").unwrap();
+        std::fs::write(dir.join("Install-GooglePlayGames (1).exe"), b"older").unwrap();
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let engine = Engine::new(
+            db.clone(),
+            EngineConfig {
+                version: "test".into(),
+                exe_dir: None,
+            },
+        )
+        .unwrap();
+        let dl = run_mock_download(
+            &engine,
+            AddDownloadRequest {
+                url: format!("{base}/download?id=secret"),
+                filename: Some("download.exe".into()),
+                filename_source: Some("browser".into()),
+                title: Some("Google Play Games".into()),
+                directory: Some(dir.display().to_string()),
+                kind: Some("http".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            dl.status,
+            DownloadStatus::Completed,
+            "error: {:?}",
+            dl.error
+        );
+        assert_eq!(dl.filename, "Install-GooglePlayGames (2).exe");
+        let expected = dir.join("Install-GooglePlayGames (2).exe");
+        assert_eq!(dl.file_path.as_deref(), Some(expected.to_str().unwrap()));
+        assert_eq!(std::fs::read(&expected).unwrap(), b"MZpayload");
+        assert_eq!(
+            std::fs::read(dir.join("Install-GooglePlayGames.exe")).unwrap(),
+            b"old"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("Install-GooglePlayGames (1).exe")).unwrap(),
+            b"older"
+        );
+        let stored = db.get_download(&dl.id).unwrap().unwrap();
+        assert_eq!(stored.filename, dl.filename);
+        assert_eq!(stored.file_path, dl.file_path);
+        std::fs::remove_dir_all(dir).ok();
     }
 }

@@ -5,6 +5,7 @@
 mod relay;
 mod update;
 
+use fdmx_core::diagnostics;
 use fdmx_core::engine::http::RequestContext;
 use fdmx_core::engine::site;
 use fdmx_core::engine::tools::ToolsStatus;
@@ -965,13 +966,13 @@ async fn ipc_dispatch(
                 });
             }
             req.directory = None;
-            let supplied = req
-                .filename
-                .clone()
-                .filter(|name| !name.trim().is_empty());
-            let supplied_is_strong = supplied
+            let source = req
+                .filename_source
                 .as_deref()
-                .is_some_and(util::has_usable_extension);
+                .unwrap_or("user")
+                .trim()
+                .to_ascii_lowercase();
+            let supplied = req.filename.clone().filter(|name| !name.trim().is_empty());
             let fallback = supplied
                 .clone()
                 .or_else(|| {
@@ -981,13 +982,58 @@ async fn ipc_dispatch(
                         .map(|title| util::sanitize_filename(&title))
                 })
                 .unwrap_or_else(|| util::filename_from_url(&req.url));
-            let suggested = if supplied_is_strong {
+            let is_post = req
+                .method
+                .as_deref()
+                .is_some_and(|m| m.eq_ignore_ascii_case("POST"));
+            let suggested = if source == "browser" && req.verify && !is_post {
+                match engine.verify_browser_download(&req).await {
+                    Ok(verified) => {
+                        engine.log_diagnostic(
+                            "browser_add",
+                            serde_json::json!({
+                                "url": diagnostics::sanitize_url(&req.url),
+                                "finalUrl": diagnostics::sanitize_url(&verified.final_url),
+                                "filename": verified.filename,
+                                "mime": verified.mime_type,
+                                "totalBytes": verified.total_bytes,
+                                "resumable": verified.resumable,
+                                "ok": true,
+                            }),
+                        );
+                        verified.filename
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        engine.log_diagnostic(
+                            "browser_add",
+                            serde_json::json!({
+                                "url": diagnostics::sanitize_url(&req.url),
+                                "method": "GET",
+                                "ok": false,
+                                "reason": message,
+                            }),
+                        );
+                        return serde_json::json!({
+                            "ok": false,
+                            "appRunning": true,
+                            "error": message,
+                            "keepInBrowser": true,
+                        });
+                    }
+                }
+            } else if is_post || (source == "user" && supplied.is_some()) {
                 fallback
             } else {
                 engine.suggest_filename(&req).await.unwrap_or(fallback)
             };
             req.directory = None;
             req.filename = Some(suggested);
+            req.filename_source = Some(if source == "browser" {
+                "browser".into()
+            } else {
+                source
+            });
             match engine.add_download(req) {
                 Ok(download) => Ok(serde_json::json!({
                     "ok": true,
@@ -1128,17 +1174,16 @@ async fn ipc_dispatch(
             .map(|_| serde_json::json!({ "ok": true })),
         "begin_upload" => {
             let state = app.state::<AppState>();
-            let mut req: fdmx_core::UploadRequest =
-                match serde_json::from_value(message.clone()) {
-                    Ok(req) => req,
-                    Err(e) => {
-                        return serde_json::json!({
-                            "ok": false,
-                            "appRunning": true,
-                            "error": format!("invalid upload payload: {e}")
-                        })
-                    }
-                };
+            let mut req: fdmx_core::UploadRequest = match serde_json::from_value(message.clone()) {
+                Ok(req) => req,
+                Err(e) => {
+                    return serde_json::json!({
+                        "ok": false,
+                        "appRunning": true,
+                        "error": format!("invalid upload payload: {e}")
+                    })
+                }
+            };
             if req.url.trim().is_empty() {
                 req.url = message["url"].as_str().unwrap_or_default().to_string();
             }

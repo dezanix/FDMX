@@ -272,17 +272,23 @@ fn try_pipe(message: &Value) -> Option<Value> {
             Ok(mut file) => {
                 let line = format!("{}\n", message);
                 if file.write_all(line.as_bytes()).is_err() {
-                    return Some(json!({ "ok": false, "appRunning": false, "error": "could not write to FDMX" }));
+                    return Some(
+                        json!({ "ok": false, "appRunning": false, "error": "could not write to FDMX" }),
+                    );
                 }
                 let mut reader = std::io::BufReader::new(file);
                 let mut response = String::new();
                 return Some(
                     match std::io::BufRead::read_line(&mut reader, &mut response) {
-                        Ok(0) => json!({ "ok": false, "appRunning": false, "error": "FDMX closed the connection" }),
+                        Ok(0) => {
+                            json!({ "ok": false, "appRunning": false, "error": "FDMX closed the connection" })
+                        }
                         Ok(_) => serde_json::from_str(&response).unwrap_or_else(
                             |_| json!({ "ok": false, "error": "invalid response from FDMX" }),
                         ),
-                        Err(e) => json!({ "ok": false, "appRunning": false, "error": format!("pipe error: {e}") }),
+                        Err(e) => {
+                            json!({ "ok": false, "appRunning": false, "error": format!("pipe error: {e}") })
+                        }
                     },
                 );
             }
@@ -298,6 +304,9 @@ fn try_pipe(message: &Value) -> Option<Value> {
 
 #[cfg(windows)]
 fn forward_to_app(message: &Value) -> Value {
+    if message["type"].as_str() == Some("diagnostic") {
+        return handle_diagnostic(message);
+    }
     if let Some(response) = try_pipe(message) {
         return response;
     }
@@ -336,6 +345,154 @@ fn forward_to_app(_message: &Value) -> Value {
     })
 }
 
+fn sanitize_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let end = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
+    trimmed[..end].to_string()
+}
+
+fn sanitize_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    loop {
+        let next = ["http://", "https://"]
+            .iter()
+            .filter_map(|prefix| rest.find(prefix))
+            .min();
+        let Some(pos) = next else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos..];
+        let end = tail
+            .find(|c: char| {
+                c.is_whitespace()
+                    || matches!(c, '"' | '\'' | ')' | '(' | '<' | '>' | '\\' | '[' | ']')
+            })
+            .unwrap_or(tail.len());
+        out.push_str(&sanitize_url(&tail[..end]));
+        rest = &tail[end..];
+    }
+    out
+}
+
+fn sanitize_value(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, item) in map {
+                let lower = key.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "cookie"
+                        | "cookies"
+                        | "headers"
+                        | "authorization"
+                        | "body"
+                        | "postbody"
+                        | "password"
+                        | "token"
+                ) {
+                    continue;
+                }
+                out.insert(key.clone(), sanitize_value(item));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_value).collect()),
+        Value::String(text) => {
+            let sanitized = sanitize_text(text);
+            if sanitized.chars().count() > 500 {
+                Value::String(sanitized.chars().take(500).collect())
+            } else {
+                Value::String(sanitized)
+            }
+        }
+        other => other.clone(),
+    }
+}
+
+fn write_diagnostic(component: &str, event: &str, at: Option<&str>, data: Value) -> Value {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let path = if std::env::var_os("LOCALAPPDATA").is_some() {
+        base.join("FDMX").join("diagnostics.log")
+    } else {
+        base.join("fdmx-diagnostics.log")
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let line = json!({
+        "at": at.map(str::to_string).unwrap_or_else(|| format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))),
+        "component": component,
+        "event": event,
+        "data": sanitize_value(&data),
+    });
+    let ok = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .and_then(|mut file| writeln!(file, "{}", line))
+        .is_ok();
+    json!({ "ok": ok })
+}
+
+#[cfg(windows)]
+fn handle_diagnostic(message: &Value) -> Value {
+    write_diagnostic(
+        "native-host",
+        message["event"].as_str().unwrap_or("event"),
+        message["at"].as_str(),
+        message["data"].clone(),
+    )
+}
+
+#[cfg(not(windows))]
+fn handle_diagnostic(message: &Value) -> Value {
+    write_diagnostic(
+        "native-host",
+        message["event"].as_str().unwrap_or("event"),
+        message["at"].as_str(),
+        message["data"].clone(),
+    )
+}
+
+fn request_diagnostic(message: &Value) -> Value {
+    let sanitize_opt = |key: &str| {
+        message[key]
+            .as_str()
+            .map(sanitize_url)
+            .map(Value::String)
+            .unwrap_or(Value::Null)
+    };
+    json!({
+        "type": message["type"].as_str().unwrap_or(""),
+        "url": sanitize_opt("url"),
+        "finalUrl": sanitize_opt("finalUrl"),
+        "pageUrl": sanitize_opt("pageUrl"),
+        "referer": sanitize_opt("referer"),
+        "method": message["method"].as_str().unwrap_or("GET"),
+        "filenameSource": message["filenameSource"].as_str().unwrap_or(""),
+        "verify": message["verify"].as_bool().unwrap_or(false),
+        "hasCookies": message["cookies"].as_str().is_some_and(|v| !v.is_empty()),
+        "hasBody": message["body"].as_str().is_some_and(|v| !v.is_empty()),
+        "hasHeaders": message["headers"].as_object().is_some_and(|m| !m.is_empty()),
+    })
+}
+
+fn response_diagnostic(response: &Value) -> Value {
+    json!({
+        "ok": response["ok"].as_bool().unwrap_or(false),
+        "appRunning": response["appRunning"].as_bool(),
+        "pending": response["pending"].as_bool(),
+        "browserFallback": response["browserFallback"].as_bool(),
+        "error": response["error"].as_str(),
+    })
+}
+
 fn read_exact_or_eof<R: Read>(reader: &mut R, buf: &mut [u8]) -> std::io::Result<bool> {
     let mut filled = 0;
     while filled < buf.len() {
@@ -370,7 +527,19 @@ fn run_stdio() -> std::io::Result<()> {
             Ok(v) => v,
             Err(_) => json!({ "type": "unknown" }),
         };
+        let diagnostics = message["diagnostics"].as_bool().unwrap_or(false);
+        if diagnostics {
+            write_diagnostic("native-host", "request", None, request_diagnostic(&message));
+        }
         let response = forward_to_app(&message);
+        if diagnostics {
+            write_diagnostic(
+                "native-host",
+                "response",
+                None,
+                response_diagnostic(&response),
+            );
+        }
         let bytes = serde_json::to_vec(&response).unwrap_or_else(|_| b"{}".to_vec());
         stdout.write_all(&(bytes.len() as u32).to_le_bytes())?;
         stdout.write_all(&bytes)?;

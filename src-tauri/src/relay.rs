@@ -70,11 +70,7 @@ impl UploadRelay {
     }
 
     pub fn cancel(&self, id: &str) {
-        let session = self
-            .sessions
-            .lock()
-            .ok()
-            .and_then(|mut map| map.remove(id));
+        let session = self.sessions.lock().ok().and_then(|mut map| map.remove(id));
         if let Some(session) = session {
             session.cancelled.store(true, Ordering::SeqCst);
             let reservation = session.reservation.lock().ok().and_then(|mut g| g.take());
@@ -106,11 +102,9 @@ impl UploadRelay {
         let (read_half, mut write_half) = stream.into_split();
         let mut reader = BufReader::new(read_half);
         let mut request_line = String::new();
-        let read_result = tokio::time::timeout(
-            Duration::from_secs(30),
-            reader.read_line(&mut request_line),
-        )
-        .await;
+        let read_result =
+            tokio::time::timeout(Duration::from_secs(30), reader.read_line(&mut request_line))
+                .await;
         let request_line = match read_result {
             Ok(Ok(_)) => request_line,
             _ => return,
@@ -121,11 +115,8 @@ impl UploadRelay {
         let mut headers: HashMap<String, String> = HashMap::new();
         loop {
             let mut line = String::new();
-            let read = tokio::time::timeout(
-                Duration::from_secs(20),
-                reader.read_line(&mut line),
-            )
-            .await;
+            let read =
+                tokio::time::timeout(Duration::from_secs(20), reader.read_line(&mut line)).await;
             match read {
                 Ok(Ok(0)) => break,
                 Ok(Ok(_)) => {
@@ -155,7 +146,10 @@ impl UploadRelay {
         if method == "OPTIONS" {
             let mut extra_headers = Vec::new();
             if let Some(requested) = headers.get("access-control-request-headers") {
-                extra_headers.push(("Access-Control-Allow-Headers".to_string(), requested.clone()));
+                extra_headers.push((
+                    "Access-Control-Allow-Headers".to_string(),
+                    requested.clone(),
+                ));
             } else {
                 extra_headers.push((
                     "Access-Control-Allow-Headers".to_string(),
@@ -176,7 +170,15 @@ impl UploadRelay {
         }
 
         if method != "PUT" {
-            write_error(&mut write_half, 405, "Method Not Allowed", &origin, private, "PUT required").await;
+            write_error(
+                &mut write_half,
+                405,
+                "Method Not Allowed",
+                &origin,
+                private,
+                "PUT required",
+            )
+            .await;
             return;
         }
 
@@ -184,7 +186,15 @@ impl UploadRelay {
         let id = match path.strip_prefix("/upload/") {
             Some(id) if !id.is_empty() && !id.contains('/') => id,
             _ => {
-                write_error(&mut write_half, 404, "Not Found", &origin, private, "unknown upload path").await;
+                write_error(
+                    &mut write_half,
+                    404,
+                    "Not Found",
+                    &origin,
+                    private,
+                    "unknown upload path",
+                )
+                .await;
                 return;
             }
         };
@@ -197,7 +207,15 @@ impl UploadRelay {
             .map(|s| s.as_str())
             .unwrap_or(query_token);
         if token != self.token {
-            write_error(&mut write_half, 403, "Forbidden", &origin, private, "invalid upload token").await;
+            write_error(
+                &mut write_half,
+                403,
+                "Forbidden",
+                &origin,
+                private,
+                "invalid upload token",
+            )
+            .await;
             return;
         }
         let content_length = match headers
@@ -226,36 +244,69 @@ impl UploadRelay {
         {
             Some(session) => session,
             None => {
-                write_error(&mut write_half, 404, "Not Found", &origin, private, "upload session not found").await;
+                write_error(
+                    &mut write_half,
+                    404,
+                    "Not Found",
+                    &origin,
+                    private,
+                    "upload session not found",
+                )
+                .await;
                 return;
             }
         };
         if session.started.swap(true, Ordering::SeqCst) {
-            write_error(&mut write_half, 409, "Conflict", &origin, private, "upload already in progress").await;
+            write_error(
+                &mut write_half,
+                409,
+                "Conflict",
+                &origin,
+                private,
+                "upload already in progress",
+            )
+            .await;
             return;
         }
         let reservation = match session.reservation.lock().ok().and_then(|mut g| g.take()) {
             Some(reservation) => reservation,
             None => {
-                write_error(&mut write_half, 409, "Conflict", &origin, private, "upload was cancelled").await;
+                write_error(
+                    &mut write_half,
+                    409,
+                    "Conflict",
+                    &origin,
+                    private,
+                    "upload was cancelled",
+                )
+                .await;
                 return;
             }
         };
-        let result = self.receive_upload(
-            &mut reader,
-            &mut write_half,
-            &session,
-            reservation,
-            content_length,
-            &origin,
-            private,
-        )
-        .await;
+        let result = self
+            .receive_upload(
+                &mut reader,
+                &mut write_half,
+                &session,
+                reservation,
+                content_length,
+                &origin,
+                private,
+            )
+            .await;
         if let Err(message) = result {
             if let Ok(mut map) = self.sessions.lock() {
                 map.remove(id);
             }
-            write_error(&mut write_half, 400, "Bad Request", &origin, private, &message).await;
+            write_error(
+                &mut write_half,
+                400,
+                "Bad Request",
+                &origin,
+                private,
+                &message,
+            )
+            .await;
         }
     }
 
@@ -290,18 +341,39 @@ impl UploadRelay {
             if session.cancelled.load(Ordering::SeqCst) {
                 drop(file);
                 let _ = std::fs::remove_file(&temp_path);
-                let _ = write_error(write_half, 499, "Cancelled", origin, private, "upload cancelled").await;
+                let _ = write_error(
+                    write_half,
+                    499,
+                    "Cancelled",
+                    origin,
+                    private,
+                    "upload cancelled",
+                )
+                .await;
                 return Ok(());
             }
             let want = remaining.min(buffer.len() as u64) as usize;
-            let n = match tokio::time::timeout(Duration::from_secs(60), reader.read(&mut buffer[..want])).await {
+            let n = match tokio::time::timeout(
+                Duration::from_secs(60),
+                reader.read(&mut buffer[..want]),
+            )
+            .await
+            {
                 Ok(Ok(0)) => {
                     drop(file);
                     let _ = std::fs::remove_file(&temp_path);
                     if let Ok(mut map) = self.sessions.lock() {
                         map.remove(&id);
                     }
-                    let _ = write_error(write_half, 400, "Bad Request", origin, private, "upload ended early").await;
+                    let _ = write_error(
+                        write_half,
+                        400,
+                        "Bad Request",
+                        origin,
+                        private,
+                        "upload ended early",
+                    )
+                    .await;
                     return Ok(());
                 }
                 Ok(Ok(n)) => n,
@@ -331,7 +403,15 @@ impl UploadRelay {
         drop(file);
         if session.cancelled.load(Ordering::SeqCst) {
             let _ = std::fs::remove_file(&temp_path);
-            let _ = write_error(write_half, 499, "Cancelled", origin, private, "upload cancelled").await;
+            let _ = write_error(
+                write_half,
+                499,
+                "Cancelled",
+                origin,
+                private,
+                "upload cancelled",
+            )
+            .await;
             return Ok(());
         }
         let engine = self.engine.clone();

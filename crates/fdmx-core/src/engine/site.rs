@@ -60,8 +60,8 @@ const PAGE_SKIP_EXT: &[&str] = &[
     "mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "wmv", "ts", "mpg", "mpeg", "3gp", "mp3",
     "m4a", "aac", "flac", "ogg", "opus", "wav", "m3u8", "mpd", "zip", "rar", "7z", "tar", "gz",
     "tgz", "bz2", "xz", "zst", "pdf", "exe", "msi", "dmg", "deb", "rpm", "apk", "iso", "jpg",
-    "jpeg", "png", "gif", "webp", "svg", "txt", "json", "xml", "csv", "doc", "docx", "xls",
-    "xlsx", "ppt", "pptx",
+    "jpeg", "png", "gif", "webp", "svg", "txt", "json", "xml", "csv", "doc", "docx", "xls", "xlsx",
+    "ppt", "pptx",
 ];
 
 fn host_matches(host: &str, suffix: &str) -> bool {

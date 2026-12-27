@@ -62,6 +62,8 @@ export interface ChecksumSpec {
 export interface AddDownloadRequest {
   url: string;
   filename?: string;
+  filenameSource?: string;
+  verify?: boolean;
   directory?: string;
   category?: string;
   priority?: number;
@@ -259,6 +261,7 @@ export interface Settings {
   torrentPeerLimit: number;
   extensionIds: string[];
   confirmOnExit: boolean;
+  diagnostics: boolean;
 }
 
 export interface SystemInfo {

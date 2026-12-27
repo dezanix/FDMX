@@ -3,34 +3,79 @@ const MANIFEST_RE = /\.(m3u8|mpd)(\?|#|$)/i;
 const MEDIA_RE =
   /\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|avi|flv|wmv|mpg|mpeg|3gp|ogv|mp3|m4a|aac|flac|ogg|oga|opus|wav|wma|aiff|mka)(\?|#|$)/i;
 const EXT_RE = /\.[a-z0-9][a-z0-9+_]{0,15}$/i;
+const BLOCKED_EXTENSIONS = new Set(["bin", "com", "net", "org", "gov", "edu"]);
 const SEGMENT_RE = /\.(ts|m4s)(\?|#|$)/i;
 const SKIP_RE = /\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|html?)(\?|#|$)/i;
 const URL_HINT_RE = /(m3u8|mpd|manifest|playlist|videoplayback|format=(mp4|webm|m3u8|mpd)|mime=(video|audio))/i;
 
 let lastMediaSent = new Map();
 let detectionEnabled = true;
+let diagnosticsEnabled = false;
 let lastOfflineNotice = 0;
 const pendingRequestBodies = new Map();
 const blobHints = new Map();
+const recentUrlTabs = new Map();
 let recentPostRequests = [];
 const activeTakeovers = new Set();
+const browserFilenameSuggestions = new Map();
 
 try {
   chrome.storage.local.remove("takeoverDownloads");
-  chrome.storage.local.get({ mediaDetection: true }, (v) => {
+  chrome.storage.local.get({ mediaDetection: true, fdmxDiagnostics: false }, (v) => {
     detectionEnabled = v.mediaDetection !== false;
+    diagnosticsEnabled = v.fdmxDiagnostics === true;
   });
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.mediaDetection) detectionEnabled = changes.mediaDetection.newValue !== false;
+    if (changes.fdmxDiagnostics) diagnosticsEnabled = changes.fdmxDiagnostics.newValue === true;
   });
 } catch {
   // storage may not be ready at worker startup
 }
 
+function safeUrl(url) {
+  return String(url || "").replace(/[?#].*$/, "");
+}
+
+function safeDiagnosticValue(value) {
+  if (typeof value === "string") {
+    return value.replace(/(https?:\/\/[^\s"'<>()]+)/gi, (url) => url.replace(/[?#].*$/, ""));
+  }
+  if (Array.isArray(value)) return value.map(safeDiagnosticValue);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (/^(cookie|cookies|headers|authorization|body|postbody|password|token)$/i.test(key)) continue;
+      out[key] = safeDiagnosticValue(item);
+    }
+    return out;
+  }
+  return value;
+}
+
+function diag(event, data = {}) {
+  if (!diagnosticsEnabled) return;
+  try {
+    const safe = safeDiagnosticValue(data);
+    console.debug("[FDMX diag]", event, safe);
+    chrome.runtime.sendNativeMessage(
+      HOST,
+      { type: "diagnostic", event, data: safe, at: new Date().toISOString() },
+      () => void chrome.runtime.lastError,
+    );
+  } catch {
+    // diagnostics are best effort and must never affect downloads
+  }
+}
+
 function native(message) {
   return new Promise((resolve) => {
     try {
-      chrome.runtime.sendNativeMessage(HOST, message, (response) => {
+      const payload =
+        diagnosticsEnabled && message.type !== "diagnostic"
+          ? { ...message, diagnostics: true }
+          : message;
+      chrome.runtime.sendNativeMessage(HOST, payload, (response) => {
         if (chrome.runtime.lastError) {
           resolve({ ok: false, appRunning: false, error: chrome.runtime.lastError.message });
           return;
@@ -152,16 +197,33 @@ function extensionFor(mime, url) {
   if (m === "text/plain") return "txt";
   if (m === "text/csv") return "csv";
   if (m === "text/html") return "html";
-  const match = /\.([a-z0-9][a-z0-9+_]{0,15})(?:\?|#|$)/i.exec(url || "");
-  return match ? match[1].toLowerCase() : "bin";
+  try {
+    const path = new URL(url || "", "https://invalid.local").pathname;
+    const match = /\.([a-z0-9][a-z0-9+_]{0,15})$/i.exec(path);
+    if (match) {
+      const ext = match[1].toLowerCase();
+      if (!BLOCKED_EXTENSIONS.has(ext)) return ext;
+    }
+  } catch {
+    // ignore URL parse failures
+  }
+  return "bin";
+}
+
+function usableExtension(name) {
+  const match = EXT_RE.exec((name || "").trim());
+  if (!match) return "";
+  const ext = match[0].slice(1).toLowerCase();
+  return BLOCKED_EXTENSIONS.has(ext) ? "" : ext;
 }
 
 function withExtension(title, mime, url) {
   const clean = (title || "").trim().replace(/[\\/:*?"<>|]+/g, "_");
   if (!clean) return "";
-  if (EXT_RE.test(clean) && !/\.bin$/i.test(clean)) return clean;
+  if (usableExtension(clean)) return clean;
   const ext = extensionFor(mime, url);
-  return ext ? `${clean.replace(/\.bin$/i, "")}.${ext}` : "";
+  const stem = clean.replace(/\.[a-z0-9+_]{1,16}$/i, "");
+  return ext && !BLOCKED_EXTENSIONS.has(ext) ? `${stem}.${ext}` : stem;
 }
 
 function delay(ms) {
@@ -337,22 +399,48 @@ async function download(url, options = {}) {
     }
     return response;
   }
+  const explicitName = (options.filename || "").trim();
   const request = {
     type: "add_download",
     url,
     referer,
     sourcePage: pageUrl,
     title: options.title || "",
-    filename: options.filename || withExtension(options.title || "", options.mime, url),
     cookies,
     userAgent,
   };
+  if (explicitName) request.filename = explicitName;
+  request.filenameSource = explicitName
+    ? options.filenameSource || "browser"
+    : options.filenameSource || "url";
+  if (options.verify) request.verify = true;
   if (hasPost) {
     request.method = "POST";
     request.body = options.post.body;
     request.contentType = options.post.contentType || "application/x-www-form-urlencoded";
   }
+  diag("download_request", {
+    url: safeUrl(url),
+    source: request.filenameSource,
+    verify: Boolean(request.verify),
+    method: hasPost ? "POST" : "GET",
+    filename: explicitName || "",
+    browserFilename: options.browserFilename || "",
+    browserSuggestedFilename: options.browserSuggestedFilename || "",
+    title: options.title || "",
+    hasCookies: Boolean(cookies),
+    hasPost: hasPost,
+    postType: hasPost ? request.contentType : "",
+  });
   const response = await native(request);
+  diag("download_response", {
+    url: safeUrl(url),
+    ok: Boolean(response.ok),
+    error: response.error || "",
+    pending: Boolean(response.pending),
+    browserFallback: Boolean(response.browserFallback),
+    savedFilename: response.filename || "",
+  });
   if (response.ok) return response;
   const fallback = await browserFallback(url, options, response);
   if (fallback) return fallback;
@@ -391,6 +479,53 @@ function realFilename(path) {
   if (!EXT_RE.test(name)) return "";
   if (/\.(crdownload|tmp|part)$/i.test(name)) return "";
   return name;
+}
+
+function cleanBrowserFilename(path) {
+  const name = basename(path);
+  if (!name) return "";
+  if (/\.(crdownload|tmp|part)$/i.test(name)) return "";
+  return name;
+}
+
+function rememberBrowserSuggestion(item) {
+  if (!item || typeof item.id !== "number") return;
+  const filename = cleanBrowserFilename(item.filename);
+  if (!filename) return;
+  const now = Date.now();
+  for (const [id, entry] of browserFilenameSuggestions) {
+    if (now - entry.at > 60000) browserFilenameSuggestions.delete(id);
+  }
+  browserFilenameSuggestions.set(item.id, {
+    filename,
+    url: safeUrl(item.url || ""),
+    finalUrl: safeUrl(item.finalUrl || ""),
+    at: now,
+  });
+  diag("browser_filename_determined", {
+    downloadId: item.id,
+    browserFilename: filename,
+    url: safeUrl(item.finalUrl || item.url || ""),
+    mime: item.mime || "",
+  });
+}
+
+async function waitForBrowserSuggestion(id, timeoutMs = 350) {
+  const immediate = browserFilenameSuggestions.get(id);
+  if (immediate) {
+    browserFilenameSuggestions.delete(id);
+    return immediate;
+  }
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const suggestion = browserFilenameSuggestions.get(id);
+    if (suggestion) {
+      browserFilenameSuggestions.delete(id);
+      return suggestion;
+    }
+  }
+  return null;
 }
 
 function browserDownload(url, filename) {
@@ -650,6 +785,25 @@ function prunePostRequests() {
 if (chrome.webRequest?.onBeforeRequest) {
   chrome.webRequest.onBeforeRequest.addListener(
     (details) => {
+      if (typeof details.tabId !== "number" || details.tabId < 0) return;
+      if (!["main_frame", "sub_frame", "object", "xmlhttprequest", "other"].includes(details.type)) return;
+      const now = Date.now();
+      recentUrlTabs.set(details.url, { tabId: details.tabId, at: now });
+      for (const [url, entry] of recentUrlTabs) {
+        if (now - entry.at > 60000) recentUrlTabs.delete(url);
+      }
+      if (recentUrlTabs.size > 200) {
+        const oldest = recentUrlTabs.keys().next().value;
+        if (oldest !== undefined) recentUrlTabs.delete(oldest);
+      }
+    },
+    { urls: ["<all_urls>"], types: ["main_frame", "sub_frame", "object", "xmlhttprequest", "other"] },
+  );
+}
+
+if (chrome.webRequest?.onBeforeRequest) {
+  chrome.webRequest.onBeforeRequest.addListener(
+    (details) => {
       if (details.method !== "POST" || !details.requestBody) return;
       if (!["main_frame", "sub_frame", "object", "xmlhttprequest", "other"].includes(details.type)) return;
       const body = details.requestBody;
@@ -687,7 +841,21 @@ if (chrome.webRequest?.onBeforeSendHeaders) {
       pendingRequestBodies.delete(details.requestId);
       const contentType = headerValue(details.requestHeaders, "content-type");
       const body = buildPostBody(pending, contentType);
-      if (body === null) return;
+      if (body === null) {
+        const type = (contentType || "").toLowerCase();
+        recentPostRequests.push({
+          url: details.url,
+          originalUrl: pending.url,
+          tabId: details.tabId,
+          unreplayable: true,
+          reason: type.includes("multipart/form-data")
+            ? "multipart form uploads cannot be replayed by FDMX"
+            : "the request body could not be captured for FDMX",
+          at: Date.now(),
+        });
+        prunePostRequests();
+        return;
+      }
       recentPostRequests.push({
         url: details.url,
         originalUrl: pending.url,
@@ -716,6 +884,18 @@ function findPostRequest(item) {
   return record;
 }
 
+async function resolveTabId(item, post) {
+  if (typeof item?.tabId === "number" && item.tabId >= 0) return item.tabId;
+  if (typeof post?.tabId === "number" && post.tabId >= 0) return post.tabId;
+  const now = Date.now();
+  for (const url of [item?.finalUrl, item?.url]) {
+    const entry = url ? recentUrlTabs.get(url) : null;
+    if (entry && now - entry.at < 60000) return entry.tabId;
+  }
+  if (/^(blob:|data:)/i.test(item?.url || "")) return activeTabId();
+  return undefined;
+}
+
 async function takeOverBrowserDownload(item) {
   const id = item.id;
   let completeAlready = item.state === "complete";
@@ -729,22 +909,45 @@ async function takeOverBrowserDownload(item) {
   }
   let response = { ok: false, error: "the download could not be handed to FDMX" };
   try {
-    const tab = await tabInfo(item.tabId);
+    const post = findPostRequest(item);
+    const tabId = await resolveTabId(item, post);
+    const tab = await tabInfo(tabId);
     const pageUrl = tab?.url || item.referrer || "";
+    const itemFilename = cleanBrowserFilename(item.filename);
+    const suggested = chrome.downloads?.onDeterminingFilename
+      ? await waitForBrowserSuggestion(id)
+      : null;
+    const suggestedFilename = suggested?.filename || "";
+    const browserFilename = suggestedFilename || itemFilename;
+    diag("takeover", {
+      url: safeUrl(item.finalUrl || item.url),
+      state: item.state,
+      hasFinalUrl: Boolean(item.finalUrl && item.finalUrl !== item.url),
+      tabLinked: Boolean(tabId),
+      hasTab: Boolean(tab),
+      postReplayable: post ? !post.unreplayable : null,
+      postReason: post?.reason || "",
+      browserFilename: itemFilename,
+      browserSuggestedFilename: suggestedFilename,
+      browserFilenamePresent: Boolean(browserFilename),
+    });
     if (/^blob:/i.test(item.url || "") || /^data:/i.test(item.url || "")) {
       response = await captureBlobUrl(item.url, {
-        tabId: item.tabId,
+        tabId,
         pageUrl,
         referer: item.referrer || pageUrl,
         title: tab?.title || "",
-        filename: realFilename(item.filename),
+        filename: browserFilename,
+        browserFilename: itemFilename,
+        browserSuggestedFilename: suggestedFilename,
         mime: item.mime || "",
         quiet: true,
       });
+    } else if (post?.unreplayable) {
+      response = { ok: false, appRunning: true, error: post.reason };
     } else {
-      const post = findPostRequest(item);
-      const targetUrl = post?.url || item.url;
-      const name = realFilename(item.filename);
+      const targetUrl = post?.url || item.finalUrl || item.url;
+      const name = browserFilename;
       const mime = item.mime || "";
       const mediaDownload = /^(video|audio)\//i.test(mime) || MEDIA_RE.test(item.url);
       if (!post && mediaDownload && isVideoPage(pageUrl)) {
@@ -756,7 +959,7 @@ async function takeOverBrowserDownload(item) {
           forceSite: true,
           allowBrowserFallback: false,
           quiet: true,
-          tabId: item.tabId,
+          tabId,
         });
       } else {
         response = await download(targetUrl, {
@@ -764,6 +967,10 @@ async function takeOverBrowserDownload(item) {
           pageUrl,
           title: tab?.title || name || basename(targetUrl),
           filename: name,
+          browserFilename: itemFilename,
+          browserSuggestedFilename: suggestedFilename,
+          filenameSource: "browser",
+          verify: !post,
           mime,
           kind: post ? "http" : kindFor(targetUrl, mime),
           cookies: await cookiesFor(targetUrl),
@@ -771,13 +978,20 @@ async function takeOverBrowserDownload(item) {
           skipSite: Boolean(post),
           allowBrowserFallback: false,
           quiet: true,
-          tabId: item.tabId,
+          tabId,
         });
       }
     }
   } catch (e) {
     response = { ok: false, appRunning: false, error: String(e) };
   }
+  diag("takeover_result", {
+    url: safeUrl(item.finalUrl || item.url),
+    ok: Boolean(response?.ok),
+    error: response?.error || "",
+    keptInBrowser: !response?.ok,
+    savedFilename: response?.filename || "",
+  });
   if (response?.ok) {
     await discardBrowserDownload(id, completeAlready);
     return response;
@@ -806,6 +1020,23 @@ if (chrome.downloads?.onCreated) {
   });
 }
 
+if (chrome.downloads?.onDeterminingFilename) {
+  chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+    try {
+      if (item && !item.byExtensionId) {
+        rememberBrowserSuggestion(item);
+      }
+    } catch {
+      // never let diagnostics block the browser's filename decision
+    }
+    try {
+      suggest();
+    } catch {
+      // ignore suggestion errors
+    }
+  });
+}
+
 async function reportForDetails(details, entry) {
   const tab = await tabInfo(details.tabId);
   await reportMedia({
@@ -831,6 +1062,7 @@ function filenameFromDisposition(value) {
 
 chrome.runtime.onStartup.addListener(() => {
   try {
+    browserFilenameSuggestions.clear();
     chrome.storage.local.remove("takeoverDownloads");
   } catch {
     // ignore storage errors
@@ -839,6 +1071,7 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.runtime.onInstalled.addListener(() => {
   try {
+    browserFilenameSuggestions.clear();
     chrome.storage.local.remove("takeoverDownloads");
   } catch {
     // ignore storage errors
@@ -947,6 +1180,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       pageUrl: sender?.tab?.url || message.pageUrl || message.referer || "",
       title: message.title || "",
       filename: message.filename || "",
+      filenameSource: message.filenameSource || "url",
       kind: message.kind || "",
       mime: message.mime || "",
       tabId: sender?.tab?.id,

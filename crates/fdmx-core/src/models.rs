@@ -186,6 +186,10 @@ pub struct AddDownloadRequest {
     pub body: Option<String>,
     #[serde(default)]
     pub content_type: Option<String>,
+    #[serde(default)]
+    pub filename_source: Option<String>,
+    #[serde(default)]
+    pub verify: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -518,6 +522,8 @@ pub struct Settings {
     pub extension_ids: Vec<String>,
     #[serde(default = "default_true")]
     pub confirm_on_exit: bool,
+    #[serde(default)]
+    pub diagnostics: bool,
 }
 
 fn default_theme() -> String {
@@ -591,6 +597,7 @@ impl Default for Settings {
             torrent_peer_limit: default_torrent_peer_limit(),
             extension_ids: Vec::new(),
             confirm_on_exit: true,
+            diagnostics: false,
         }
     }
 }

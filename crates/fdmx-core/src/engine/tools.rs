@@ -11,8 +11,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-pub const FFMPEG_INSTALL_COMMAND: &str = "winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements";
-pub const YTDLP_INSTALL_COMMAND: &str = "winget install --id yt-dlp.yt-dlp -e --accept-source-agreements --accept-package-agreements";
+pub const FFMPEG_INSTALL_COMMAND: &str =
+    "winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements";
+pub const YTDLP_INSTALL_COMMAND: &str =
+    "winget install --id yt-dlp.yt-dlp -e --accept-source-agreements --accept-package-agreements";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,7 +138,9 @@ fn parse_reg_path_output(output: &str) -> Vec<String> {
     let mut entries = Vec::new();
     for line in output.lines() {
         let line = line.trim();
-        let Some((_, rest)) = line.split_once("REG_SZ").or_else(|| line.split_once("REG_EXPAND_SZ"))
+        let Some((_, rest)) = line
+            .split_once("REG_SZ")
+            .or_else(|| line.split_once("REG_EXPAND_SZ"))
         else {
             continue;
         };
@@ -194,13 +198,17 @@ fn exe_names(base: &str) -> Vec<String> {
         let mut names = Vec::new();
         let mut push = |name: String| {
             let lower = name.to_ascii_lowercase();
-            if !names.iter().any(|existing: &String| existing.to_ascii_lowercase() == lower) {
+            if !names
+                .iter()
+                .any(|existing: &String| existing.to_ascii_lowercase() == lower)
+            {
                 names.push(name);
             }
         };
         let base = base.trim_end_matches(".exe").trim_end_matches(".EXE");
         push(format!("{base}.exe"));
-        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        let pathext =
+            std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
         for ext in pathext.split(';') {
             let ext = ext.trim();
             if ext.is_empty() {
@@ -297,11 +305,7 @@ pub fn find_tool(base: &str, hint_dirs: &[PathBuf], args: &[&str]) -> Option<(Pa
     None
 }
 
-fn tool_info(
-    name: &str,
-    install_command: &str,
-    found: Option<(PathBuf, String)>,
-) -> ToolInfo {
+fn tool_info(name: &str, install_command: &str, found: Option<(PathBuf, String)>) -> ToolInfo {
     match found {
         Some((path, version)) => ToolInfo {
             name: name.to_string(),
@@ -320,10 +324,7 @@ fn tool_info(
     }
 }
 
-pub fn status(
-    ffmpeg: Option<(PathBuf, String)>,
-    yt_dlp: Option<(PathBuf, String)>,
-) -> ToolsStatus {
+pub fn status(ffmpeg: Option<(PathBuf, String)>, yt_dlp: Option<(PathBuf, String)>) -> ToolsStatus {
     let ffmpeg = tool_info("FFmpeg", FFMPEG_INSTALL_COMMAND, ffmpeg);
     let yt_dlp = tool_info("yt-dlp", YTDLP_INSTALL_COMMAND, yt_dlp);
     ToolsStatus {
@@ -368,7 +369,10 @@ mod tests {
         assert!(empty.yt_dlp.install_command.contains("yt-dlp.yt-dlp"));
 
         let ready = status(
-            Some((PathBuf::from("C:\\Tools\\ffmpeg.exe"), "ffmpeg version 7".into())),
+            Some((
+                PathBuf::from("C:\\Tools\\ffmpeg.exe"),
+                "ffmpeg version 7".into(),
+            )),
             Some((PathBuf::from("C:\\Tools\\yt-dlp.exe"), "2026.12.12".into())),
         );
         assert!(ready.all_available);

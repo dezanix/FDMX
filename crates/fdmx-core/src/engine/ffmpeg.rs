@@ -12,7 +12,8 @@ pub struct Ffmpeg {
 /// Detects a usable FFmpeg binary from the app directory, PATH or common
 /// package-manager locations.
 pub fn find(hint_dirs: &[PathBuf]) -> Option<Ffmpeg> {
-    tools::find_tool("ffmpeg", hint_dirs, &["-version"]).map(|(path, version)| Ffmpeg { path, version })
+    tools::find_tool("ffmpeg", hint_dirs, &["-version"])
+        .map(|(path, version)| Ffmpeg { path, version })
 }
 
 async fn run(ffmpeg: &Path, args: &[String]) -> Result<()> {
